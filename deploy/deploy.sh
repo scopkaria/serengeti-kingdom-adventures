@@ -44,12 +44,21 @@ mkdir -p "$WEB"
 copy_tree "$APP/public" "$WEB" index.php storage
 cp "$APP/deploy/public_html.index.php" "$WEB/index.php"
 
-# One copy of the media: the domain's /storage is a symlink to the app's public disk.
-mkdir -p "$APP/storage/app/public"
-if [ -d "$WEB/storage" ] && [ ! -L "$WEB/storage" ]; then
-    rm -rf "$WEB/storage"
+# One copy of the media, kept as a real folder at public_html/storage: LiteSpeed (and other
+# hardened servers) won't follow a symlink that points outside the document root. The app's
+# public disk (storage/app/public) is a symlink to it instead, which PHP follows fine.
+MEDIA="$WEB/storage"
+DISK="$APP/storage/app/public"
+[ -L "$MEDIA" ] && rm "$MEDIA"               # old layout: public_html/storage was the link
+if [ -d "$DISK" ] && [ ! -L "$DISK" ]; then   # old layout: the photos are in the app
+    if [ ! -e "$MEDIA" ]; then
+        mv "$DISK" "$MEDIA"                    # same filesystem, so this is instant
+    else
+        cp -an "$DISK"/. "$MEDIA"/ && rm -rf "$DISK"
+    fi
 fi
-ln -sfn "$APP/storage/app/public" "$WEB/storage"
+mkdir -p "$MEDIA" "$(dirname "$DISK")"
+ln -sfn "$MEDIA" "$DISK"
 
 cd "$APP"
 
