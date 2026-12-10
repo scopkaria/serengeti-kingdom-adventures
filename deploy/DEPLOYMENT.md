@@ -19,17 +19,20 @@ are not needed on the server.
 1. **Clean the document root.** The domain currently shows an open directory listing
    with `cgi-bin/` and `php.ini`. Leave `cgi-bin/`, and keep `php.ini` if your host
    created it, but the site's `.htaccess` will replace the listing.
-2. **PHP version.** cPanel → *MultiPHP Manager*: PHP **8.3 or 8.4** for the domain.
-   Extensions: `openssl`, `pdo_mysql`, `mbstring`, `tokenizer`, `xml`, `ctype`, `json`,
+2. **PHP version.** cPanel → *MultiPHP Manager*: set the domain to **inherit**, then
+   cPanel → *Select PHP Version*: **8.3** (its default extension set has everything).
+   Do not pick `ea-php83` in MultiPHP Manager: on this host it lacks the extensions.
+   Needed extensions: `openssl`, `pdo_mysql`, `mbstring`, `tokenizer`, `xml`, `ctype`, `json`,
    `bcmath`, `fileinfo`, `gd`, `intl`, `zip`.
 3. **Database.** cPanel → *MySQL® Databases*: create a database and a user, and give
    the user **All Privileges** on it. Note the full (prefixed) names and the password.
 4. **Email account.** cPanel → *Email Accounts*: create `info@serengetikingdomadventures.com`.
    Trip requests are sent from it.
 5. **Git.** Push this project to a private GitHub repository. cPanel → *Git™ Version
-   Control* → *Create*: clone URL `https://<token>@github.com/<you>/<repo>.git`
-   (a GitHub personal access token with read access), repository path e.g.
-   `repositories/serengeti`.
+   Control* → *Create*: clone URL `https://<token>@github.com/scopkaria/serengeti-kingdom-adventures.git`
+   with a read-only fine-grained GitHub token for `scopkaria/serengeti-kingdom-adventures`
+   (*Contents: Read-only*), repository path e.g. `repositories/serengeti`. This host has
+   no SSH feature, so a GitHub deploy key cannot be used.
 6. **First deploy.** *Manage* → *Pull or Deploy* → **Deploy HEAD Commit**. It copies the
    app to `~/serengeti-app`, then stops and asks for a `.env`.
 7. **`.env`.** File Manager → `~/serengeti-app` → *New File* `.env`. Paste
@@ -55,5 +58,3 @@ Push to GitHub, then cPanel → Git™ Version Control → *Manage* → *Pull or
   `~/serengeti-app/storage/app/public` contains the numbered folders from the zip. If
   your host does not follow symlinks, copy the folder into `public_html/storage`
   instead, and repeat that after uploading new photos.
-- **`rsync: command not found`** in the deploy log: replace the `rsync` lines in
-  `deploy/deploy.sh` with `cp -R`.
