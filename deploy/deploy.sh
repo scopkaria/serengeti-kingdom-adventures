@@ -10,15 +10,38 @@ APP="${APP_ROOT:-$HOME/serengeti-app}"
 WEB="${WEB_ROOT:-$HOME/public_html}"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-PHP="${PHP_BIN:-$(command -v ea-php84 || command -v ea-php83 || command -v php)}"
+# Pick a PHP CLI that actually has pdo_mysql (on CloudLinux hosts ea-php8x often lacks extensions).
+PHP="${PHP_BIN:-}"
+if [ -z "$PHP" ]; then
+    for c in /opt/alt/php84/usr/bin/php /opt/alt/php83/usr/bin/php ea-php84 ea-php83 php; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -r 'exit(extension_loaded("pdo_mysql") ? 0 : 1);' 2>/dev/null; then
+            PHP="$c"; break
+        fi
+    done
+fi
+[ -n "$PHP" ] || { echo "No PHP CLI with pdo_mysql found; set PHP_BIN" >&2; exit 1; }
+echo "Using PHP: $PHP ($("$PHP" -r 'echo PHP_VERSION;'))"
+
+# Copy a directory tree, skipping excluded paths; uses rsync when present, tar otherwise.
+copy_tree() {
+    local from="$1" to="$2"; shift 2
+    mkdir -p "$to"
+    if command -v rsync >/dev/null 2>&1; then
+        local args=(); for e in "$@"; do args+=(--exclude="$e"); done
+        rsync -a "${args[@]}" "$from"/ "$to"/
+    else
+        local args=(); for e in "$@"; do args+=(--exclude="./$e"); done
+        tar -C "$from" "${args[@]}" -cf - . | tar -C "$to" -xf -
+    fi
+}
 
 if [ "$SRC" != "$APP" ]; then
     mkdir -p "$APP"
-    rsync -a --exclude='.git' --exclude='.env' --exclude='storage/app/public' "$SRC"/ "$APP"/
+    copy_tree "$SRC" "$APP" .git .env storage/app/public
 fi
 
 mkdir -p "$WEB"
-rsync -a --exclude='index.php' --exclude='storage' "$APP/public/" "$WEB/"
+copy_tree "$APP/public" "$WEB" index.php storage
 cp "$APP/deploy/public_html.index.php" "$WEB/index.php"
 
 # One copy of the media: the domain's /storage is a symlink to the app's public disk.
