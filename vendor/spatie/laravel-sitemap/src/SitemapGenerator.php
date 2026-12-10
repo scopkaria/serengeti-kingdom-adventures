@@ -3,12 +3,14 @@
 namespace Spatie\Sitemap;
 
 use Closure;
+use GuzzleHttp\Psr7\Uri;
 use Illuminate\Support\Collection;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\UriInterface;
 use Spatie\Browsershot\Browsershot;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlProfiles\CrawlProfile;
-use Spatie\Crawler\CrawlResponse;
-use Spatie\Crawler\JavaScriptRenderers\BrowsershotRenderer;
+use Spatie\Sitemap\Crawler\Observer;
 use Spatie\Sitemap\Crawler\Profile;
 use Spatie\Sitemap\Tags\Url;
 
@@ -16,7 +18,9 @@ class SitemapGenerator
 {
     protected Collection $sitemaps;
 
-    protected string $urlToBeCrawled;
+    protected Uri $urlToBeCrawled;
+
+    protected Crawler $crawler;
 
     /** @var callable */
     protected $shouldCrawl;
@@ -24,31 +28,29 @@ class SitemapGenerator
     /** @var callable */
     protected $hasCrawled;
 
-    protected ?Closure $configureCrawlerCallback = null;
-
     protected int $concurrency = 10;
 
-    protected int $maximumTagsPerSitemap = 0;
+    protected bool | int $maximumTagsPerSitemap = false;
 
     protected ?int $maximumCrawlCount = null;
-
-    protected ?string $sitemapIndexPath = null;
 
     public static function create(string $urlToBeCrawled): static
     {
         return app(static::class)->setUrl($urlToBeCrawled);
     }
 
-    public function __construct()
+    public function __construct(Crawler $crawler)
     {
+        $this->crawler = $crawler;
+
         $this->sitemaps = new Collection([new Sitemap]);
 
-        $this->hasCrawled = fn (Url $url, ?CrawlResponse $response = null) => $url;
+        $this->hasCrawled = fn (Url $url, ?ResponseInterface $response = null) => $url;
     }
 
     public function configureCrawler(Closure $closure): static
     {
-        $this->configureCrawlerCallback = $closure;
+        call_user_func_array($closure, [$this->crawler]);
 
         return $this;
     }
@@ -74,16 +76,13 @@ class SitemapGenerator
         return $this;
     }
 
-    public function sitemapIndexPath(string $path): static
-    {
-        $this->sitemapIndexPath = $path;
-
-        return $this;
-    }
-
     public function setUrl(string $urlToBeCrawled): static
     {
-        $this->urlToBeCrawled = $urlToBeCrawled;
+        $this->urlToBeCrawled = new Uri($urlToBeCrawled);
+
+        if ($this->urlToBeCrawled->getPath() === '') {
+            $this->urlToBeCrawled = $this->urlToBeCrawled->withPath('/');
+        }
 
         return $this;
     }
@@ -104,65 +103,43 @@ class SitemapGenerator
 
     public function getSitemap(): Sitemap
     {
-        $crawler = Crawler::create($this->urlToBeCrawled, config('sitemap.guzzle_options', []));
-
         if (config('sitemap.execute_javascript')) {
-            if ($chromeBinaryPath = config('sitemap.chrome_binary_path')) {
-                $browsershot = new Browsershot;
-                $browsershot->setChromePath($chromeBinaryPath);
+            $this->crawler->executeJavaScript();
+        }
 
-                $crawler->executeJavaScript(
-                    new BrowsershotRenderer($browsershot)
-                );
-            } else {
-                $crawler->executeJavaScript();
-            }
+        if (config('sitemap.chrome_binary_path')) {
+            $this->crawler
+                ->setBrowsershot((new Browsershot)->setChromePath(config('sitemap.chrome_binary_path')))
+                ->acceptNofollowLinks();
         }
 
         if (! is_null($this->maximumCrawlCount)) {
-            $crawler->limit($this->maximumCrawlCount);
+            $this->crawler->setTotalCrawlLimit($this->maximumCrawlCount);
         }
 
-        $crawler
-            ->crawlProfile($this->getCrawlProfile())
-            ->concurrency($this->concurrency)
-            ->onCrawled(function (string $url, CrawlResponse $response) {
-                $sitemapUrl = ($this->hasCrawled)(Url::create($url), $response);
-
-                if ($this->shouldStartNewSitemapFile()) {
-                    $this->sitemaps->push(new Sitemap);
-                }
-
-                if ($sitemapUrl) {
-                    $this->sitemaps->last()->add($sitemapUrl);
-                }
-            });
-
-        if ($this->configureCrawlerCallback) {
-            ($this->configureCrawlerCallback)($crawler);
-        }
-
-        $crawler->start();
+        $this->crawler
+            ->setCrawlProfile($this->getCrawlProfile())
+            ->addCrawlObserver($this->getCrawlObserver())
+            ->setConcurrency($this->concurrency)
+            ->startCrawling($this->urlToBeCrawled);
 
         return $this->sitemaps->first();
     }
 
-    public function writeToFile(string|Closure $path): static
+    public function writeToFile(string $path): static
     {
-        if ($path instanceof Closure) {
-            return $this->writeGroupedToFile($path);
-        }
-
         $sitemap = $this->getSitemap();
 
         if ($this->maximumTagsPerSitemap) {
             $sitemap = SitemapIndex::create();
-            $fileFormat = str_replace('.xml', '_%d.xml', $path);
-            $urlFormat = str_replace('.xml', '_%d.xml', $this->toUrlPath($path));
+            $format = str_replace('.xml', '_%d.xml', $path);
 
-            $this->sitemaps->each(function (Sitemap $item, int $key) use ($sitemap, $fileFormat, $urlFormat) {
-                $item->writeToFile(sprintf($fileFormat, $key));
-                $sitemap->add(sprintf($urlFormat, $key));
+            // Parses each sub-sitemaps, writes and push them into the sitemap index
+            $this->sitemaps->each(function (Sitemap $item, int $key) use ($sitemap, $format) {
+                $path = sprintf($format, $key);
+
+                $item->writeToFile(sprintf($format, $key));
+                $sitemap->add(last(explode('public', $path)));
             });
         }
 
@@ -171,67 +148,10 @@ class SitemapGenerator
         return $this;
     }
 
-    protected function writeGroupedToFile(Closure $determineSitemapPath): static
-    {
-        $this->getSitemap();
-
-        $tagsByPath = $this->sitemaps
-            ->flatMap(fn (Sitemap $sitemap) => $sitemap->getTags())
-            ->groupBy(fn (Url $tag) => (string) $determineSitemapPath($tag))
-            ->forget('');
-
-        $sitemapIndex = $this->sitemapIndexPath ? SitemapIndex::create() : null;
-
-        $tagsByPath->each(
-            fn (Collection $tags, string $path) => $this->writeSitemapGroup($path, $tags, $sitemapIndex)
-        );
-
-        if ($sitemapIndex) {
-            $sitemapIndex->writeToFile($this->sitemapIndexPath);
-        }
-
-        return $this;
-    }
-
-    /** @param Collection<int, Url> $tags */
-    protected function writeSitemapGroup(string $path, Collection $tags, ?SitemapIndex $sitemapIndex): void
-    {
-        $chunks = $this->maximumTagsPerSitemap
-            ? $tags->chunk($this->maximumTagsPerSitemap)
-            : collect([$tags]);
-
-        $shouldSplit = $chunks->count() > 1;
-
-        $chunks->each(function (Collection $chunkTags, int $key) use ($path, $shouldSplit, $sitemapIndex) {
-            $chunkPath = $shouldSplit
-                ? str_replace('.xml', '_'.$key.'.xml', $path)
-                : $path;
-
-            $sitemap = new Sitemap;
-
-            $chunkTags->each(fn (Url $tag) => $sitemap->add($tag));
-
-            $sitemap->writeToFile($chunkPath);
-
-            $sitemapIndex?->add($this->toUrlPath($chunkPath));
-        });
-    }
-
-    protected function toUrlPath(string $filePath): string
-    {
-        $publicPath = rtrim(public_path(), '/').'/';
-
-        if (str_starts_with($filePath, $publicPath)) {
-            return '/'.substr($filePath, strlen($publicPath));
-        }
-
-        return '/'.basename($filePath);
-    }
-
     protected function getCrawlProfile(): CrawlProfile
     {
-        $shouldCrawl = function (string $url) {
-            if (parse_url($url, PHP_URL_HOST) !== parse_url($this->urlToBeCrawled, PHP_URL_HOST)) {
+        $shouldCrawl = function (UriInterface $url) {
+            if ($url->getHost() !== $this->urlToBeCrawled->getHost()) {
                 return false;
             }
 
@@ -250,6 +170,23 @@ class SitemapGenerator
         }
 
         return $profile;
+    }
+
+    protected function getCrawlObserver(): Observer
+    {
+        $performAfterUrlHasBeenCrawled = function (UriInterface $crawlerUrl, ?ResponseInterface $response = null) {
+            $sitemapUrl = ($this->hasCrawled)(Url::create((string) $crawlerUrl), $response);
+
+            if ($this->shouldStartNewSitemapFile()) {
+                $this->sitemaps->push(new Sitemap);
+            }
+
+            if ($sitemapUrl) {
+                $this->sitemaps->last()->add($sitemapUrl);
+            }
+        };
+
+        return new Observer($performAfterUrlHasBeenCrawled);
     }
 
     protected function shouldStartNewSitemapFile(): bool

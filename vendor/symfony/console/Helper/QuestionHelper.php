@@ -11,10 +11,7 @@
 
 namespace Symfony\Component\Console\Helper;
 
-use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Cursor;
-use Symfony\Component\Console\Event\QuestionAnsweredEvent;
-use Symfony\Component\Console\Exception\InvalidArgumentException;
 use Symfony\Component\Console\Exception\MissingInputException;
 use Symfony\Component\Console\Exception\RuntimeException;
 use Symfony\Component\Console\Formatter\OutputFormatter;
@@ -25,11 +22,8 @@ use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\ConsoleSectionOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Question\ChoiceQuestion;
-use Symfony\Component\Console\Question\FileQuestion;
 use Symfony\Component\Console\Question\Question;
 use Symfony\Component\Console\Terminal;
-use Symfony\Component\Validator\Validation;
-use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 use function Symfony\Component\String\s;
 
@@ -42,11 +36,6 @@ class QuestionHelper extends Helper
 {
     private static bool $stty = true;
     private static bool $stdinIsInteractive;
-
-    public function __construct(
-        private ?EventDispatcherInterface $dispatcher = null,
-    ) {
-    }
 
     /**
      * Asks a question to the user.
@@ -68,10 +57,8 @@ class QuestionHelper extends Helper
         $inputStream = $input instanceof StreamableInputInterface ? $input->getStream() : null;
         $inputStream ??= \STDIN;
 
-        ProgressBar::pauseAll();
-
         try {
-            if (!$question->getValidator() && !$question->getConstraints()) {
+            if (!$question->getValidator()) {
                 return $this->doAsk($inputStream, $output, $question);
             }
 
@@ -86,8 +73,6 @@ class QuestionHelper extends Helper
             }
 
             return $fallbackOutput;
-        } finally {
-            ProgressBar::resumeAll();
         }
     }
 
@@ -113,12 +98,6 @@ class QuestionHelper extends Helper
      */
     private function doAsk($inputStream, OutputInterface $output, Question $question): mixed
     {
-        if ($question instanceof FileQuestion) {
-            $this->writePrompt($output, $question);
-
-            return (new FileInputHelper())->readFileInput($inputStream, $output, $question);
-        }
-
         $this->writePrompt($output, $question);
 
         $autocomplete = $question->getAutocompleterCallback();
@@ -232,7 +211,7 @@ class QuestionHelper extends Helper
         foreach ($choices as $key => $value) {
             $padding = str_repeat(' ', $maxWidth - self::width($key));
 
-            $messages[] = \sprintf("  [<$tag>%s$padding</$tag>] %s", $key, $value);
+            $messages[] = \sprintf("  [<$tag>%s$padding</$tag>] %s", OutputFormatter::escapeTrailingBackslash($key), $value);
         }
 
         return $messages;
@@ -246,7 +225,7 @@ class QuestionHelper extends Helper
         if (null !== $this->getHelperSet() && $this->getHelperSet()->has('formatter')) {
             $message = $this->getHelperSet()->get('formatter')->formatBlock($error->getMessage(), 'error');
         } else {
-            $message = '<error>'.$error->getMessage().'</error>';
+            $message = '<error>'.OutputFormatter::escapeTrailingBackslash($error->getMessage()).'</error>';
         }
 
         $output->writeln($message);
@@ -255,10 +234,8 @@ class QuestionHelper extends Helper
     /**
      * Autocompletes a question.
      *
-     * @param resource                  $inputStream
-     * @param callable(string):string[] $autocomplete
-     *
-     * @param-immediately-invoked-callable $autocomplete
+     * @param resource                      $inputStream
+     * @param callable(string):list<string> $autocomplete
      */
     private function autocomplete(OutputInterface $output, Question $question, $inputStream, callable $autocomplete): string
     {
@@ -433,7 +410,7 @@ class QuestionHelper extends Helper
      */
     private function getHiddenResponse(OutputInterface $output, $inputStream, bool $trimmable = true): string
     {
-        if ('\\' === \DIRECTORY_SEPARATOR && $this->isInteractiveInput($inputStream)) {
+        if ('\\' === \DIRECTORY_SEPARATOR) {
             $exe = __DIR__.'/../Resources/bin/hiddeninput.exe';
 
             // handle code running from a phar
@@ -443,7 +420,7 @@ class QuestionHelper extends Helper
                 $exe = $tmpExe;
             }
 
-            $sExec = (string) shell_exec('"'.$exe.'"');
+            $sExec = shell_exec('"'.$exe.'"');
             $value = $trimmable ? rtrim($sExec) : $sExec;
             $output->writeln('');
 
@@ -486,8 +463,6 @@ class QuestionHelper extends Helper
      *
      * @param callable $interviewer A callable that will ask for a question and return the result
      *
-     * @param-immediately-invoked-callable $interviewer
-     *
      * @throws \Exception In case the max number of attempts has been reached and no valid response has been given
      */
     private function validateAttempts(callable $interviewer, OutputInterface $output, Question $question): mixed
@@ -501,17 +476,7 @@ class QuestionHelper extends Helper
             }
 
             try {
-                $value = $interviewer();
-
-                if ($constraints = $question->getConstraints()) {
-                    $this->validateConstraints($value, $constraints);
-                }
-
-                if ($validator = $question->getValidator()) {
-                    return $validator($value);
-                }
-
-                return $value;
+                return $question->getValidator()($interviewer());
             } catch (MissingInputException $e) {
                 throw $error ?? $e;
             } catch (RuntimeException $e) {
@@ -521,27 +486,6 @@ class QuestionHelper extends Helper
         }
 
         throw $error;
-    }
-
-    private function validateConstraints(mixed $value, array $constraints): void
-    {
-        if ($this->dispatcher) {
-            $event = new QuestionAnsweredEvent($value, $constraints);
-            $this->dispatcher->dispatch($event, ConsoleEvents::QUESTION_ANSWERED);
-
-            if ($event->hasViolations()) {
-                throw new InvalidArgumentException($event->getViolations()[0]);
-            }
-
-            return;
-        }
-
-        $validator = Validation::createValidator();
-        $violations = $validator->validate($value, $constraints);
-
-        if (\count($violations) > 0) {
-            throw new InvalidArgumentException($violations[0]->getMessage());
-        }
     }
 
     private function isInteractiveInput($inputStream): bool
@@ -578,10 +522,14 @@ class QuestionHelper extends Helper
         }
 
         if (!$question->isMultiline()) {
-            $cp = $this->setIOCodepage();
-            $ret = $this->doReadInput($inputStream);
+            $cp = $this->setIOCodepage($inputStream);
+            try {
+                $ret = $this->doReadInput($inputStream);
+            } finally {
+                $ret = $this->resetIOCodepage($cp, $ret ?? false);
+            }
 
-            return $this->resetIOCodepage($cp, $ret);
+            return $ret;
         }
 
         $multiLineStreamReader = $this->cloneInputStream($inputStream);
@@ -589,21 +537,37 @@ class QuestionHelper extends Helper
             return false;
         }
 
-        $cp = $this->setIOCodepage();
-        $ret = $this->doReadInput($multiLineStreamReader, "\x4");
+        $cp = $this->setIOCodepage($inputStream);
+        try {
+            $ret = $this->doReadInput($multiLineStreamReader, "\x4");
+        } finally {
+            $ret = $this->resetIOCodepage($cp, $ret ?? false);
+        }
 
         if (stream_get_meta_data($inputStream)['seekable']) {
             fseek($inputStream, ftell($multiLineStreamReader));
         }
 
-        return $this->resetIOCodepage($cp, $ret);
+        return $ret;
     }
 
-    private function setIOCodepage(): int
+    /**
+     * @param resource $inputStream
+     */
+    private function setIOCodepage($inputStream): int
     {
-        if (\function_exists('sapi_windows_cp_set')) {
+        // Only standard input needs OEM conversion on Windows.
+        if ('php://stdin' === (stream_get_meta_data($inputStream)['uri'] ?? null) && \function_exists('sapi_windows_cp_set')) {
             $cp = sapi_windows_cp_get();
-            sapi_windows_cp_set(sapi_windows_cp_get('oem'));
+
+            // The console code page has no effect when standard input is not a console
+            if ($this->isInteractiveInput($inputStream)) {
+                // Autoloading fails under the OEM codepage when the path to a class has non-ASCII characters
+                class_exists(TerminalInputHelper::class);
+                class_exists(MissingInputException::class);
+
+                sapi_windows_cp_set(sapi_windows_cp_get('oem'));
+            }
 
             return $cp;
         }
@@ -617,9 +581,12 @@ class QuestionHelper extends Helper
     private function resetIOCodepage(int $cp, string|false $input): string|false
     {
         if (0 !== $cp) {
-            sapi_windows_cp_set($cp);
+            if (self::$stdinIsInteractive) {
+                sapi_windows_cp_set($cp);
+            }
 
-            if (false !== $input && '' !== $input) {
+            // Piped input is converted only when it isn't valid UTF-8, as when it comes from cmd.exe
+            if (false !== $input && '' !== $input && (self::$stdinIsInteractive || !preg_match('//u', $input))) {
                 $input = sapi_windows_cp_conv(sapi_windows_cp_get('oem'), $cp, $input);
             }
         }

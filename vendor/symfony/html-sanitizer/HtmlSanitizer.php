@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\HtmlSanitizer;
 
+use Symfony\Component\HtmlSanitizer\Parser\MastermindsParser;
 use Symfony\Component\HtmlSanitizer\Parser\NativeParser;
 use Symfony\Component\HtmlSanitizer\Parser\ParserInterface;
 use Symfony\Component\HtmlSanitizer\Reference\W3CReference;
@@ -33,7 +34,7 @@ final class HtmlSanitizer implements HtmlSanitizerInterface
         private HtmlSanitizerConfig $config,
         ?ParserInterface $parser = null,
     ) {
-        $this->parser = $parser ?? new NativeParser();
+        $this->parser = $parser ?? (\PHP_VERSION_ID < 80400 ? new MastermindsParser() : new NativeParser());
     }
 
     public function sanitize(string $input): string
@@ -48,8 +49,13 @@ final class HtmlSanitizer implements HtmlSanitizerInterface
         $element = isset(W3CReference::BODY_ELEMENTS[$element]) ? $element : $context;
 
         // Prevent DOS attack induced by extremely long HTML strings
-        if (-1 !== $this->config->getMaxInputLength() && \strlen($input) > $this->config->getMaxInputLength()) {
-            $input = substr($input, 0, $this->config->getMaxInputLength());
+        if (-1 !== ($maxLength = $this->config->getMaxInputLength()) && \strlen($input) > $maxLength) {
+            // Don't cut a multibyte character, which would make the input invalid UTF-8
+            while (0 < $maxLength && 0x80 === (\ord($input[$maxLength]) & 0xC0)) {
+                --$maxLength;
+            }
+
+            $input = substr($input, 0, $maxLength);
         }
 
         // Text context: early return with HTML encoding
@@ -67,15 +73,48 @@ final class HtmlSanitizer implements HtmlSanitizerInterface
         }
 
         // Remove NULL character and HTML entities for null byte
-        $input = str_replace(\chr(0), '�', $input);
+        $input = str_replace([\chr(0), '&#0;', '&#x00;', '&#X00;', '&#000;'], '�', $input);
 
         // Parse as HTML
         if ('' === trim($input) || !$parsed = $this->parser->parse($input, $element)) {
             return '';
         }
 
+        // PHP frees a detached tree recursively, which overflows the stack on deeply nested input
+        if ($parsed instanceof \DOMDocumentFragment && $parsed->ownerDocument) {
+            $parsed = self::attachToDocument($parsed);
+        }
+
         // Visit the DOM tree and render the sanitized nodes
         return $this->domVisitors[$context]->visit($parsed)?->render() ?? '';
+    }
+
+    private static function attachToDocument(\DOMDocumentFragment $fragment): \DOMElement
+    {
+        $document = $fragment->ownerDocument;
+        $element = $document->appendChild($document->createElement('body'));
+
+        // Moving a whole subtree would add a prefix to the names of its SVG and MathML elements, so nodes are moved one at a time
+        $stack = [[$element, iterator_to_array($fragment->childNodes)]];
+
+        while ($stack) {
+            [$parent, $nodes] = array_pop($stack);
+
+            foreach ($nodes as $node) {
+                $children = [];
+                while ($child = $node->firstChild) {
+                    $children[] = $node->removeChild($child);
+                }
+
+                $parent->appendChild($node);
+
+                if ($children) {
+                    $stack[] = [$node, $children];
+                }
+            }
+        }
+
+        return $element;
     }
 
     private function isValidUtf8(string $html): bool

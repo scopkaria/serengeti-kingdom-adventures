@@ -5,42 +5,35 @@ namespace Spatie\Crawler\Handlers;
 use Exception;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RedirectMiddleware;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
+use Psr\Http\Message\UriInterface;
 use Spatie\Crawler\Crawler;
 use Spatie\Crawler\CrawlerRobots;
-use Spatie\Crawler\CrawlResponse;
+use Spatie\Crawler\CrawlProfiles\CrawlSubdomains;
 use Spatie\Crawler\CrawlUrl;
-use Spatie\Crawler\Enums\ResourceType;
+use Spatie\Crawler\ResponseWithCachedBody;
+use Spatie\Crawler\UrlParsers\UrlParser;
 use Symfony\Component\Process\Exception\ProcessFailedException;
 
 class CrawlRequestFulfilled
 {
-    public function __construct(protected Crawler $crawler) {}
+    protected UrlParser $urlParser;
 
-    public function __invoke(ResponseInterface $response, mixed $index): void
+    public function __construct(protected Crawler $crawler)
     {
-        try {
-            $this->handle($response, $index);
-        } finally {
-            $response->getBody()->close();
-            $this->crawler->applyDelay();
-        }
+        $urlParserClass = $this->crawler->getUrlParserClass();
+        $this->urlParser = new $urlParserClass($this->crawler);
     }
 
-    protected function handle(ResponseInterface $response, mixed $index): void
+    public function __invoke(ResponseInterface $response, $index)
     {
-        $crawlUrl = $this->crawler->getCrawlQueue()->getUrlById($index);
-
         $body = $this->getBody($response);
-
-        if ($body === '') {
-            $crawlResponse = $this->createCrawlResponse($response, $crawlUrl, '');
-
-            $this->crawler->recordCrawled();
-            $this->crawler->getCrawlObservers()->crawled($crawlUrl, $crawlResponse, $this->crawler->getCrawlProgress());
+        if (empty($body)) {
+            usleep($this->crawler->getDelayBetweenRequests());
 
             return;
         }
@@ -51,19 +44,19 @@ class CrawlRequestFulfilled
             $this->crawler->mustRespectRobots()
         );
 
-        $renderer = $this->crawler->getJavaScriptRenderer();
+        $crawlUrl = $this->crawler->getCrawlQueue()->getUrlById($index);
 
-        if ($renderer !== null) {
+        if ($this->crawler->mayExecuteJavaScript()) {
             try {
-                $body = $renderer->getRenderedHtml($crawlUrl->url);
+                $body = $this->getBodyAfterExecutingJavaScript($crawlUrl->url);
             } catch (ProcessFailedException $exception) {
-                // ProcessFailedException comes from symfony/process, a transitive
-                // dependency through spatie/browsershot.
                 $request = new Request('GET', $crawlUrl->url);
                 $exception = new RequestException($exception->getMessage(), $request);
+                $crawlUrl = $this->crawler->getCrawlQueue()->getUrlById($index);
 
-                $this->crawler->recordFailed();
-                $this->crawler->getCrawlObservers()->crawlFailed($crawlUrl, $exception, $this->crawler->getCrawlProgress());
+                $this->crawler->getCrawlObservers()->crawlFailed($crawlUrl, $exception);
+
+                usleep($this->crawler->getDelayBetweenRequests());
 
                 return;
             }
@@ -71,11 +64,17 @@ class CrawlRequestFulfilled
             $response = $response->withBody(Utils::streamFor($body));
         }
 
-        $crawlResponse = $this->createCrawlResponse($response, $crawlUrl, $body);
+        $responseWithCachedBody = ResponseWithCachedBody::fromGuzzlePsr7Response($response);
+        $responseWithCachedBody->setCachedBody($body);
 
         if ($robots->mayIndex()) {
-            $this->crawler->recordCrawled();
-            $this->crawler->getCrawlObservers()->crawled($crawlUrl, $crawlResponse, $this->crawler->getCrawlProgress());
+            $this->handleCrawled($responseWithCachedBody, $crawlUrl);
+        }
+
+        if (! $this->crawler->getCrawlProfile() instanceof CrawlSubdomains) {
+            if ($crawlUrl->url->getHost() !== $this->crawler->getBaseUrl()->getHost()) {
+                return;
+            }
         }
 
         if (! $robots->mayFollow()) {
@@ -83,71 +82,14 @@ class CrawlRequestFulfilled
         }
 
         $baseUrl = $this->getBaseUrl($response, $crawlUrl);
+        $originalUrl = $crawlUrl->url;
 
-        $urlParser = $this->crawler->getUrlParser();
-        $extractedUrls = $urlParser->extractUrls($body, $baseUrl);
+        $this->urlParser->addFromHtml($body, $baseUrl, $originalUrl);
 
-        $maximumDepth = $this->crawler->getMaximumDepth();
-
-        foreach ($extractedUrls as $extractedUrl) {
-            if ($extractedUrl->isMalformed()) {
-                $malformedCrawlUrl = new CrawlUrl(
-                    url: $extractedUrl->url,
-                    foundOnUrl: $baseUrl,
-                    linkText: $extractedUrl->linkText,
-                    depth: $crawlUrl->depth + 1,
-                    resourceType: $extractedUrl->resourceType,
-                );
-
-                try {
-                    $request = new Request('GET', $extractedUrl->url);
-                } catch (Exception) {
-                    $request = new Request('GET', $baseUrl);
-                }
-
-                $exception = new RequestException(
-                    "Malformed URL `{$extractedUrl->url}`: {$extractedUrl->malformedReason}",
-                    $request,
-                );
-
-                $this->crawler->recordFailed();
-                $this->crawler->getCrawlObservers()->crawlFailed($malformedCrawlUrl, $exception, $this->crawler->getCrawlProgress());
-
-                continue;
-            }
-
-            $newDepth = $crawlUrl->depth + 1;
-
-            if ($maximumDepth !== null && $newDepth > $maximumDepth) {
-                continue;
-            }
-
-            $this->crawler->addToCrawlQueue(new CrawlUrl(
-                url: $extractedUrl->url,
-                foundOnUrl: $baseUrl,
-                linkText: $extractedUrl->linkText,
-                depth: $newDepth,
-                resourceType: $extractedUrl->resourceType,
-            ));
-        }
+        usleep($this->crawler->getDelayBetweenRequests());
     }
 
-    protected function createCrawlResponse(ResponseInterface $response, CrawlUrl $crawlUrl, string $body): CrawlResponse
-    {
-        $crawlResponse = new CrawlResponse(
-            $response,
-            $crawlUrl->foundOnUrl,
-            $crawlUrl->linkText,
-            $crawlUrl->depth,
-            $crawlUrl->resourceType ?? ResourceType::Link,
-            $this->crawler->getTransferStats($crawlUrl->url),
-        );
-        $crawlResponse->setCachedBody($body);
-
-        return $crawlResponse;
-    }
-
-    protected function getBaseUrl(ResponseInterface $response, CrawlUrl $crawlUrl): string
+    protected function getBaseUrl(ResponseInterface $response, CrawlUrl $crawlUrl): UriInterface
     {
         $redirectHistory = $response->getHeader(RedirectMiddleware::HISTORY_HEADER);
 
@@ -155,7 +97,12 @@ class CrawlRequestFulfilled
             return $crawlUrl->url;
         }
 
-        return end($redirectHistory);
+        return new Uri(end($redirectHistory));
+    }
+
+    protected function handleCrawled(ResponseInterface $response, CrawlUrl $crawlUrl): void
+    {
+        $this->crawler->getCrawlObservers()->crawled($crawlUrl, $response);
     }
 
     protected function getBody(ResponseInterface $response): string
@@ -169,47 +116,54 @@ class CrawlRequestFulfilled
         return $this->convertBodyToString($response->getBody(), $this->crawler->getMaximumResponseSize());
     }
 
-    protected function convertBodyToString(StreamInterface $bodyStream, int $readMaximumBytes = 1024 * 1024 * 2): string
+    protected function convertBodyToString(StreamInterface $bodyStream, $readMaximumBytes = 1024 * 1024 * 2): string
     {
         if ($bodyStream->isSeekable()) {
             $bodyStream->rewind();
         }
 
         $body = '';
-        $remaining = $readMaximumBytes;
 
-        while ($remaining > 0) {
+        $chunksToRead = $readMaximumBytes < 512 ? $readMaximumBytes : 512;
+
+        for ($bytesRead = 0; $bytesRead < $readMaximumBytes; $bytesRead += $chunksToRead) {
             try {
-                $chunk = $bodyStream->read(min($remaining, 65536));
+                $newDataRead = $bodyStream->read($chunksToRead);
             } catch (Exception $exception) {
+                $newDataRead = null;
+            }
+
+            if (! $newDataRead) {
                 break;
             }
 
-            if ($chunk === '') {
-                break;
-            }
-
-            $body .= $chunk;
-            $remaining -= strlen($chunk);
+            $body .= $newDataRead;
         }
 
         return $body;
     }
 
-    protected function isMimetypeAllowedToParse(string $contentType): bool
+    protected function getBodyAfterExecutingJavaScript(UriInterface $url): string
+    {
+        $browsershot = $this->crawler->getBrowsershot();
+
+        $html = $browsershot->setUrl((string) $url)->bodyHtml();
+
+        return html_entity_decode($html);
+    }
+
+    protected function isMimetypeAllowedToParse($contentType): bool
     {
         if (empty($contentType)) {
             return true;
         }
 
-        $allowedTypes = $this->crawler->getAllowedMimeTypes();
-
-        if (! count($allowedTypes)) {
+        if (! count($this->crawler->getParseableMimeTypes())) {
             return true;
         }
 
-        foreach ($allowedTypes as $allowedType) {
-            if (stristr($contentType, $allowedType) !== false) {
+        foreach ($this->crawler->getParseableMimeTypes() as $allowedType) {
+            if (stristr($contentType, $allowedType)) {
                 return true;
             }
         }

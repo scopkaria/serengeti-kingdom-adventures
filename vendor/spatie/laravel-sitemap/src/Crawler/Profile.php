@@ -2,21 +2,20 @@
 
 namespace Spatie\Sitemap\Crawler;
 
+use Psr\Http\Message\UriInterface;
 use Spatie\Crawler\CrawlProfiles\CrawlProfile;
 
-class Profile implements CrawlProfile
+class Profile extends CrawlProfile
 {
     /** @var callable */
     protected $callback;
-
-    public function __construct(protected string $baseUrl) {}
 
     public function shouldCrawlCallback(callable $callback): void
     {
         $this->callback = $callback;
     }
 
-    public function shouldCrawl(string $url): bool
+    public function shouldCrawl(UriInterface $url): bool
     {
         return ($this->callback)($url);
     }

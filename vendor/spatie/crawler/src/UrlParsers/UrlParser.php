@@ -2,10 +2,12 @@
 
 namespace Spatie\Crawler\UrlParsers;
 
-use Spatie\Crawler\ExtractedUrl;
+use Psr\Http\Message\UriInterface;
+use Spatie\Crawler\Crawler;
 
 interface UrlParser
 {
-    /** @return array<int, ExtractedUrl> */
-    public function extractUrls(string $html, string $baseUrl): array;
+    public function __construct(Crawler $crawler);
+
+    public function addFromHtml(string $html, UriInterface $foundOnUrl, ?UriInterface $originalUrl = null): void;
 }

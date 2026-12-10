@@ -2,26 +2,36 @@
 
 namespace Spatie\Crawler\CrawlQueues;
 
+use Psr\Http\Message\UriInterface;
 use Spatie\Crawler\CrawlUrl;
+use Spatie\Crawler\Exceptions\InvalidUrl;
 use Spatie\Crawler\Exceptions\UrlNotFoundByIndex;
 
 class ArrayCrawlQueue implements CrawlQueue
 {
-    /** @var CrawlUrl[] */
+    /**
+     * All known URLs, indexed by URL string.
+     *
+     * @var CrawlUrl[]
+     */
     protected array $urls = [];
 
-    /** @var CrawlUrl[] */
+    /**
+     * Pending URLs, indexed by URL string.
+     *
+     * @var CrawlUrl[]
+     */
     protected array $pendingUrls = [];
 
     public function add(CrawlUrl $crawlUrl): CrawlQueue
     {
-        $normalizedUrl = $this->normalizeUrl($crawlUrl->url);
+        $urlString = (string) $crawlUrl->url;
 
-        if (! isset($this->urls[$normalizedUrl])) {
-            $crawlUrl->id = $normalizedUrl;
+        if (! isset($this->urls[$urlString])) {
+            $crawlUrl->setId($urlString);
 
-            $this->urls[$normalizedUrl] = $crawlUrl;
-            $this->pendingUrls[$normalizedUrl] = $crawlUrl;
+            $this->urls[$urlString] = $crawlUrl;
+            $this->pendingUrls[$urlString] = $crawlUrl;
         }
 
         return $this;
@@ -32,7 +42,7 @@ class ArrayCrawlQueue implements CrawlQueue
         return (bool) $this->pendingUrls;
     }
 
-    public function getUrlById(mixed $id): CrawlUrl
+    public function getUrlById($id): CrawlUrl
     {
         if (! isset($this->urls[$id])) {
             throw new UrlNotFoundByIndex("Crawl url {$id} not found in collection.");
@@ -43,13 +53,13 @@ class ArrayCrawlQueue implements CrawlQueue
 
     public function hasAlreadyBeenProcessed(CrawlUrl $crawlUrl): bool
     {
-        $normalizedUrl = $this->normalizeUrl($crawlUrl->url);
+        $urlString = (string) $crawlUrl->url;
 
-        if (isset($this->pendingUrls[$normalizedUrl])) {
+        if (isset($this->pendingUrls[$urlString])) {
             return false;
         }
 
-        if (isset($this->urls[$normalizedUrl])) {
+        if (isset($this->urls[$urlString])) {
             return true;
         }
 
@@ -58,9 +68,9 @@ class ArrayCrawlQueue implements CrawlQueue
 
     public function markAsProcessed(CrawlUrl $crawlUrl): void
     {
-        $normalizedUrl = $this->normalizeUrl($crawlUrl->url);
+        $urlString = (string) $crawlUrl->url;
 
-        unset($this->pendingUrls[$normalizedUrl]);
+        unset($this->pendingUrls[$urlString]);
     }
 
     public function getProcessedUrlCount(): int
@@ -68,9 +78,17 @@ class ArrayCrawlQueue implements CrawlQueue
         return count($this->urls) - count($this->pendingUrls);
     }
 
-    public function has(string $url): bool
+    public function has(CrawlUrl|UriInterface $crawlUrl): bool
     {
-        return isset($this->urls[$this->normalizeUrl($url)]);
+        if ($crawlUrl instanceof CrawlUrl) {
+            $urlString = (string) $crawlUrl->url;
+        } elseif ($crawlUrl instanceof UriInterface) {
+            $urlString = (string) $crawlUrl;
+        } else {
+            throw InvalidUrl::unexpectedType($crawlUrl);
+        }
+
+        return isset($this->urls[$urlString]);
     }
 
     public function getPendingUrl(): ?CrawlUrl
@@ -80,56 +98,5 @@ class ArrayCrawlQueue implements CrawlQueue
         }
 
         return null;
-    }
-
-    public function getUrlCount(): int
-    {
-        return count($this->urls);
-    }
-
-    public function getPendingUrlCount(): int
-    {
-        return count($this->pendingUrls);
-    }
-
-    protected function normalizeUrl(string $url): string
-    {
-        $parsed = parse_url($url);
-
-        if ($parsed === false || ! isset($parsed['host'])) {
-            return $url;
-        }
-
-        $scheme = strtolower($parsed['scheme'] ?? 'https');
-        $host = strtolower($parsed['host']);
-
-        $port = $parsed['port'] ?? null;
-        if (($scheme === 'http' && $port === 80) || ($scheme === 'https' && $port === 443)) {
-            $port = null;
-        }
-
-        $path = $parsed['path'] ?? '/';
-        if ($path !== '/' && str_ends_with($path, '/')) {
-            $path = rtrim($path, '/');
-        }
-
-        $query = $parsed['query'] ?? null;
-        if ($query === '') {
-            $query = null;
-        }
-
-        $normalized = $scheme.'://'.$host;
-
-        if ($port !== null) {
-            $normalized .= ':'.$port;
-        }
-
-        $normalized .= $path;
-
-        if ($query !== null) {
-            $normalized .= '?'.$query;
-        }
-
-        return $normalized;
     }
 }

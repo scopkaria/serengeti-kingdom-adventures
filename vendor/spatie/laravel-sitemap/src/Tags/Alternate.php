@@ -13,7 +13,7 @@ class Alternate
         return new static($url, $locale);
     }
 
-    public function __construct(string $url, string $locale = '')
+    public function __construct(string $url, $locale = '')
     {
         $this->setUrl($url);
 

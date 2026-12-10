@@ -11,6 +11,7 @@
 
 namespace Symfony\Component\DomCrawler;
 
+use Masterminds\HTML5;
 use Symfony\Component\CssSelector\CssSelectorConverter;
 
 /**
@@ -51,9 +52,16 @@ class Crawler implements \Countable, \IteratorAggregate
     private array $nodes = [];
 
     /**
+     * @var array<int, true>
+     */
+    private array $nodeIds = [];
+
+    /**
      * Whether the Crawler contains HTML or XML content (used when converting CSS to XPath).
      */
     private bool $isHtml = true;
+
+    private ?HTML5 $html5Parser = null;
 
     /**
      * @param \DOMNodeList<\DOMNode>|\DOMNode|\DOMNode[]|string|null $node A Node to use as the base for the crawling
@@ -62,8 +70,14 @@ class Crawler implements \Countable, \IteratorAggregate
         \DOMNodeList|\DOMNode|array|string|null $node = null,
         protected ?string $uri = null,
         ?string $baseHref = null,
+        private bool $useHtml5Parser = true,
     ) {
+        if (\PHP_VERSION_ID >= 80400 && !$useHtml5Parser) {
+            trigger_deprecation('symfony/dom-crawler', '7.4', 'Disabling HTML5 parsing is deprecated. Symfony 8 will unconditionally use the native HTML5 parser.');
+        }
+
         $this->baseHref = $baseHref ?: $uri;
+        $this->html5Parser = \PHP_VERSION_ID < 80400 && $useHtml5Parser ? new HTML5(['disable_html_ns' => true]) : null;
         $this->cachedNamespaces = new \ArrayObject();
 
         $this->add($node);
@@ -91,6 +105,7 @@ class Crawler implements \Countable, \IteratorAggregate
     public function clear(): void
     {
         $this->nodes = [];
+        $this->nodeIds = [];
         $this->document = null;
         $this->cachedNamespaces = new \ArrayObject();
     }
@@ -165,7 +180,7 @@ class Crawler implements \Countable, \IteratorAggregate
      */
     public function addHtmlContent(string $content, string $charset = 'UTF-8'): void
     {
-        $dom = $this->parseHtml5($content, $charset);
+        $dom = $this->parseHtmlString($content, $charset);
         $this->addDocument($dom);
 
         $base = $this->filterRelativeXPath('descendant-or-self::base')->extract(['href']);
@@ -193,9 +208,7 @@ class Crawler implements \Countable, \IteratorAggregate
      * and then, get the errors via libxml_get_errors(). Be
      * sure to clear errors with libxml_clear_errors() afterward.
      *
-     * @param int $options Bitwise OR of the libxml option constants;
-     *                     `LIBXML_NONET` is always added to the options to prevent
-     *                     network requests for external entities.
+     * @param int $options Bitwise OR of the libxml option constants
      *                     LIBXML_PARSEHUGE is dangerous, see
      *                     http://symfony.com/blog/security-release-symfony-2-0-17-released
      */
@@ -211,7 +224,7 @@ class Crawler implements \Countable, \IteratorAggregate
         $dom = new \DOMDocument('1.0', $charset);
 
         if ('' !== trim($content)) {
-            @$dom->loadXML($content, $options | \LIBXML_NONET);
+            @$dom->loadXML($content, $options);
         }
 
         libxml_use_internal_errors($internalErrors);
@@ -262,8 +275,8 @@ class Crawler implements \Countable, \IteratorAggregate
      */
     public function addNode(\DOMNode $node): void
     {
-        if ($node instanceof \DOMDocument) {
-            $node = $node->documentElement;
+        if ($node instanceof \DOMDocument && !$node = $node->documentElement) {
+            return;
         }
 
         if (null !== $this->document && $this->document !== $node->ownerDocument) {
@@ -273,10 +286,12 @@ class Crawler implements \Countable, \IteratorAggregate
         $this->document ??= $node->ownerDocument;
 
         // Don't add duplicate nodes in the Crawler
-        if (\in_array($node, $this->nodes, true)) {
+        $id = spl_object_id($node);
+        if (isset($this->nodeIds[$id])) {
             return;
         }
 
+        $this->nodeIds[$id] = true;
         $this->nodes[] = $node;
     }
 
@@ -304,8 +319,6 @@ class Crawler implements \Countable, \IteratorAggregate
      *
      * @template R of mixed
      *
-     * @param-immediately-invoked-callable $closure
-     *
      * @param \Closure(static, int):R $closure
      *
      * @return list<R> An array of values returned by the anonymous function
@@ -332,8 +345,6 @@ class Crawler implements \Countable, \IteratorAggregate
      * Reduces the list of nodes by calling an anonymous function.
      *
      * To remove a node from the list, the anonymous function must return false.
-     *
-     * @param-immediately-invoked-callable $closure
      *
      * @param \Closure(static, int):bool $closure
      */
@@ -401,9 +412,11 @@ class Crawler implements \Countable, \IteratorAggregate
      *
      * @see https://developer.mozilla.org/en-US/docs/Web/API/Element/closest#Polyfill
      *
+     * @return ?static
+     *
      * @throws \InvalidArgumentException When current node is empty
      */
-    public function closest(string $selector): ?static
+    public function closest(string $selector): ?self
     {
         if (!$this->nodes) {
             throw new \InvalidArgumentException('The current node list is empty.');
@@ -621,6 +634,10 @@ class Crawler implements \Countable, \IteratorAggregate
         $node = $this->getNode(0);
         $owner = $node->ownerDocument;
 
+        if ($this->html5Parser && '<!DOCTYPE html>' === $owner->saveXML($owner->childNodes[0])) {
+            $owner = $this->html5Parser;
+        }
+
         $html = '';
         foreach ($node->childNodes as $child) {
             $html .= $owner->saveHTML($child);
@@ -641,6 +658,10 @@ class Crawler implements \Countable, \IteratorAggregate
         $node = $this->getNode(0);
         $owner = $node->ownerDocument;
 
+        if ($this->html5Parser && '<!DOCTYPE html>' === $owner->saveXML($owner->childNodes[0])) {
+            $owner = $this->html5Parser;
+        }
+
         return $owner->saveHTML($node);
     }
 
@@ -649,18 +670,19 @@ class Crawler implements \Countable, \IteratorAggregate
      *
      * Since an XPath expression might evaluate to either a simple type or a \DOMNodeList,
      * this method will return either an array of simple types or a new Crawler instance.
+     *
+     * @return array|static
      */
-    public function evaluate(string $xpath): array|static
+    public function evaluate(string $xpath): array|self
     {
         if (null === $this->document) {
             throw new \LogicException('Cannot evaluate the expression on an uninitialized crawler.');
         }
 
         $data = [];
-        $domxpath = $this->createDOMXPath($this->document, $this->findNamespacePrefixes($xpath));
 
-        foreach ($this->nodes as $node) {
-            $data[] = $domxpath->evaluate($xpath, $node);
+        foreach ($this->createDOMXPaths($xpath) as $node => $domxpath) {
+            $data[] = $this->evaluateXPath($domxpath, $xpath, $node);
         }
 
         if (isset($data[0]) && $data[0] instanceof \DOMNodeList) {
@@ -940,10 +962,8 @@ class Crawler implements \Countable, \IteratorAggregate
             return $crawler;
         }
 
-        $domxpath = $this->createDOMXPath($this->document, $this->findNamespacePrefixes($xpath));
-
-        foreach ($this->nodes as $node) {
-            $crawler->add($domxpath->query($xpath, $node));
+        foreach ($this->createDOMXPaths($xpath) as $node => $domxpath) {
+            $crawler->add($this->queryXPath($domxpath, $xpath, $node));
         }
 
         return $crawler;
@@ -1073,6 +1093,46 @@ class Crawler implements \Countable, \IteratorAggregate
 
     private function parseHtml5(string $htmlContent, string $charset = 'UTF-8'): \DOMDocument
     {
+        if (!$this->supportsEncoding($charset)) {
+            $htmlContent = $this->convertToHtmlEntities($htmlContent, $charset);
+            $charset = 'UTF-8';
+        }
+
+        return $this->html5Parser->parse($htmlContent, ['encoding' => $charset]);
+    }
+
+    private function supportsEncoding(string $encoding): bool
+    {
+        try {
+            return '' === @mb_convert_encoding('', $encoding, 'UTF-8');
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function parseXhtml(string $htmlContent, string $charset = 'UTF-8'): \DOMDocument
+    {
+        if (\PHP_VERSION_ID < 80400 || !$this->useHtml5Parser) {
+            if ('UTF-8' === $charset && preg_match('//u', $htmlContent)) {
+                $htmlContent = '<?xml encoding="UTF-8">'.$htmlContent;
+            } else {
+                $htmlContent = $this->convertToHtmlEntities($htmlContent, $charset);
+            }
+
+            $internalErrors = libxml_use_internal_errors(true);
+
+            $dom = new \DOMDocument('1.0', $charset);
+            $dom->validateOnParse = true;
+
+            if ('' !== trim($htmlContent)) {
+                @$dom->loadHTML($htmlContent);
+            }
+
+            libxml_use_internal_errors($internalErrors);
+
+            return $dom;
+        }
+
         $internalErrors = libxml_use_internal_errors(true);
 
         try {
@@ -1114,18 +1174,99 @@ class Crawler implements \Countable, \IteratorAggregate
     /**
      * @throws \InvalidArgumentException
      */
-    private function createDOMXPath(\DOMDocument $document, array $prefixes = []): \DOMXPath
+    private function createDOMXPath(\DOMDocument $document, array $prefixes = [], array $namespaces = []): \DOMXPath
     {
         $domxpath = new \DOMXPath($document);
 
         foreach ($prefixes as $prefix) {
-            $namespace = $this->discoverNamespace($domxpath, $prefix);
+            $namespace = $namespaces[$prefix] ?? $this->discoverNamespace($domxpath, $prefix);
             if (null !== $namespace) {
                 $domxpath->registerNamespace($prefix, $namespace);
             }
         }
 
         return $domxpath;
+    }
+
+    /**
+     * Yields each node with a DOMXPath where the namespaces in scope of the node take precedence.
+     *
+     * DOMXPath::query() does the same when $registerNodeNS is true, but it then collects all the namespaces in scope on each call.
+     *
+     * @return \Generator<\DOMNode, \DOMXPath>
+     */
+    private function createDOMXPaths(string $xpath): \Generator
+    {
+        $prefixes = $this->findNamespacePrefixes($xpath);
+        $domxpath = $key = null;
+        $inScope = [];
+
+        // with a single context node, the native lookup is faster
+        if (1 < \count($this->nodes)) {
+            foreach ($prefixes as $prefix) {
+                $inScope[$prefix] = new \SplObjectStorage();
+            }
+        }
+
+        foreach ($this->nodes as $node) {
+            $namespaces = [];
+            foreach ($prefixes as $prefix) {
+                if (null !== $namespace = $inScope ? $this->lookupNamespaceURI($node, $prefix, $inScope[$prefix]) : $node->lookupNamespaceURI($prefix)) {
+                    $namespaces[$prefix] = $namespace;
+                }
+            }
+
+            $k = serialize($namespaces);
+            if (null === $domxpath || $key !== $k) {
+                $key = $k;
+                $domxpath = $this->createDOMXPath($this->document, $prefixes, $namespaces);
+            }
+
+            yield $node => $domxpath;
+        }
+    }
+
+    /**
+     * Looks up the namespace of the prefix like $node->lookupNamespaceURI() does, and remembers the namespace in scope of each ancestor in $inScope.
+     *
+     * Looking up nodes that share ancestors then takes linear time, instead of walking the declarations of each ancestor again.
+     */
+    private function lookupNamespaceURI(\DOMNode $node, string $prefix, \SplObjectStorage $inScope): ?string
+    {
+        $name = 'xmlns:'.$prefix;
+
+        // like lookupNamespaceURI(), skip the declarations that libxml leaves without a namespace, e.g. in entities
+        if ($node instanceof \DOMElement && ($declaration = $node->getAttributeNode($name)) && null !== $declaration->namespaceURI) {
+            return $declaration->namespaceURI;
+        }
+
+        $ancestors = [];
+        $namespace = null;
+
+        for ($node = $node->parentNode; $node instanceof \DOMElement; $node = $node->parentNode) {
+            if ($inScope->offsetExists($node)) {
+                $namespace = $inScope[$node];
+                break;
+            }
+
+            $ancestors[] = $node;
+
+            if (($declaration = $node->getAttributeNode($name)) && null !== $namespace = $declaration->namespaceURI) {
+                break;
+            }
+
+            // like lookupNamespaceURI(), use the namespace of an ancestor even if no element declares it anymore
+            if ($prefix === $node->prefix && null !== $node->namespaceURI) {
+                $namespace = $node->namespaceURI;
+                break;
+            }
+        }
+
+        foreach ($ancestors as $ancestor) {
+            $inScope[$ancestor] = $namespace;
+        }
+
+        return $namespace;
     }
 
     /**
@@ -1141,19 +1282,80 @@ class Crawler implements \Countable, \IteratorAggregate
             return $this->cachedNamespaces[$prefix];
         }
 
-        // ask for one namespace, otherwise we'd get a collection with an item for each node
-        $namespaces = $domxpath->query(\sprintf('(//namespace::*[name()="%s"])[last()]', $this->defaultNamespacePrefix === $prefix ? '' : $prefix));
+        // find the namespace in scope of the last element that has one, like "(//namespace::*)[last()]" but in linear time
+        $name = $this->defaultNamespacePrefix === $prefix ? 'xmlns' : 'xmlns:'.$prefix;
+        $namespace = null;
+        $node = $domxpath->document->documentElement;
 
-        return $this->cachedNamespaces[$prefix] = $namespaces->item(0)?->nodeValue;
+        while ($node) {
+            if ($node->hasAttribute($name)) {
+                $namespace = $node->getAttribute($name);
+            }
+
+            for ($next = $node->lastChild; $next && !$next instanceof \DOMElement; $next = $next->previousSibling) {
+            }
+
+            // walk back in document order until an element declares the prefix, then only follow the last children
+            while (null === $namespace && !$next && $node instanceof \DOMElement) {
+                for ($next = $node->previousSibling; $next && !$next instanceof \DOMElement; $next = $next->previousSibling) {
+                }
+                $node = $node->parentNode;
+            }
+
+            $node = $next;
+        }
+
+        return $this->cachedNamespaces[$prefix] = '' !== $namespace ? $namespace : null;
     }
 
     private function findNamespacePrefixes(string $xpath): array
     {
-        if (preg_match_all('/(?P<prefix>[a-z_][a-z_0-9\-\.]*+):[^"\/:]/i', $xpath, $matches)) {
+        $xpath = preg_replace('/"[^"]*+"|\'[^\']*+\'/', '""', $xpath);
+
+        if (preg_match_all('/(?P<prefix>[a-z_\x80-\xFF][a-z_0-9\-\.\x80-\xFF]*+):[^"\/:]/i', $xpath, $matches)) {
             return array_unique($matches['prefix']);
         }
 
         return [];
+    }
+
+    private function evaluateXPath(\DOMXPath $domxpath, string $xpath, \DOMNode $node): mixed
+    {
+        $result = @$domxpath->evaluate($xpath, $node, false);
+
+        // evaluate() also returns false for a boolean result, while query() returns false only on errors
+        if (false !== $result || false !== @$domxpath->query($xpath, $node, false)) {
+            return $result;
+        }
+
+        $this->checkNamespacePrefixes($domxpath, $xpath, $node);
+
+        // run again without silencing to report other errors
+        return $domxpath->evaluate($xpath, $node, false);
+    }
+
+    private function queryXPath(\DOMXPath $domxpath, string $xpath, \DOMNode $node): \DOMNodeList|false
+    {
+        if (false !== $result = @$domxpath->query($xpath, $node, false)) {
+            return $result;
+        }
+
+        $this->checkNamespacePrefixes($domxpath, $xpath, $node);
+
+        // run again without silencing to report other errors
+        return $domxpath->query($xpath, $node, false);
+    }
+
+    /**
+     * @throws \InvalidArgumentException When the expression uses a prefix that has no namespace
+     */
+    private function checkNamespacePrefixes(\DOMXPath $domxpath, string $xpath, \DOMNode $node): void
+    {
+        foreach ($this->findNamespacePrefixes($xpath) as $prefix) {
+            if (false === @$domxpath->query($prefix.':*', $node, false)) {
+                throw new \InvalidArgumentException(\sprintf('Could not find a namespace for the prefix: "%s".', $prefix));
+            }
+        }
     }
 
     /**
@@ -1168,6 +1370,7 @@ class Crawler implements \Countable, \IteratorAggregate
         $crawler->document = $this->document;
         $crawler->namespaces = $this->namespaces;
         $crawler->cachedNamespaces = $this->cachedNamespaces;
+        $crawler->html5Parser = $this->html5Parser;
 
         return $crawler;
     }
@@ -1201,21 +1404,66 @@ class Crawler implements \Countable, \IteratorAggregate
 
         $converter = $this->createCssSelectorConverter();
         $xpath = $converter->toXPath($selector);
-        $domxpath = $this->createDOMXPath($this->document, $this->findNamespacePrefixes($xpath));
+        $prefixes = $this->findNamespacePrefixes($xpath);
+        $namespaces = [];
 
-        return iterator_to_array($domxpath->query($xpath, $root), false);
+        // a document has no namespace in scope, but lookupNamespaceURI() looks them up on its root element
+        if (!$root instanceof \DOMDocument) {
+            foreach ($prefixes as $prefix) {
+                if (null !== $namespace = $root->lookupNamespaceURI($prefix)) {
+                    $namespaces[$prefix] = $namespace;
+                }
+            }
+        }
+
+        $domxpath = $this->createDOMXPath($this->document, $prefixes, $namespaces);
+
+        return iterator_to_array($this->queryXPath($domxpath, $xpath, $root), false);
     }
 
     /**
-     * Returns the topmost ancestor of the node, which is the document unless the node is detached from it.
+     * Returns the topmost ancestor of the node, which is the document unless the node is detached from it or is inside an entity declaration.
      */
     private function rootNode(\DOMNode $node): \DOMNode
     {
-        while (null !== $parent = $node->parentNode) {
+        while (\XML_ENTITY_DECL_NODE !== $node->nodeType && null !== $parent = $node->parentNode) {
             $node = $parent;
         }
 
         return $node;
+    }
+
+    /**
+     * Parse string into DOMDocument object using HTML5 parser if the content is HTML5 and the library is available.
+     * Use libxml parser otherwise.
+     */
+    private function parseHtmlString(string $content, string $charset): \DOMDocument
+    {
+        if ($this->canParseHtml5String($content)) {
+            return $this->parseHtml5($content, $charset);
+        }
+
+        return $this->parseXhtml($content, $charset);
+    }
+
+    private function canParseHtml5String(string $content): bool
+    {
+        if (!$this->html5Parser) {
+            return false;
+        }
+
+        if (false === $pos = stripos($content, '<!doctype html>')) {
+            return false;
+        }
+
+        $header = substr($content, 0, $pos);
+
+        return '' === $header || $this->isValidHtml5Heading($header);
+    }
+
+    private function isValidHtml5Heading(string $heading): bool
+    {
+        return 1 === preg_match('/^\x{FEFF}?\s*(<!--[^>]*?-->\s*)*$/u', $heading);
     }
 
     private function copyFromHtml5ToDom(\Dom\Node $source, \DOMDocument $target): void

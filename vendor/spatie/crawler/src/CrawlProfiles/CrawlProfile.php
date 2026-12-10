@@ -2,7 +2,9 @@
 
 namespace Spatie\Crawler\CrawlProfiles;
 
-interface CrawlProfile
+use Psr\Http\Message\UriInterface;
+
+abstract class CrawlProfile
 {
-    public function shouldCrawl(string $url): bool;
+    abstract public function shouldCrawl(UriInterface $url): bool;
 }

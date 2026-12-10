@@ -22,7 +22,7 @@ class SeoController extends Controller
 {
     public function sitemap(): Response
     {
-        $sitemap = Sitemap::create()->setStylesheet(route('sitemap.stylesheet'));
+        $sitemap = Sitemap::create();
 
         // Every page is listed once per language, each entry naming its alternates
         // (hreflang) so search engines pair the translations.
@@ -101,7 +101,11 @@ class SeoController extends Controller
             fn (Page $page) => $add('pages.show', ['page' => $page->slug], 0.5, $page->updated_at)
         );
 
-        return response($sitemap->render(), 200)->header('Content-Type', 'application/xml');
+        // The stylesheet line goes straight after the XML declaration, which the package renders first.
+        $stylesheet = '<?xml-stylesheet type="text/xsl" href="'.e(route('sitemap.stylesheet')).'"?>';
+        $xml = preg_replace('/^(<\?xml[^>]*\?>\n?)/', '$1'.$stylesheet."\n", $sitemap->render(), 1);
+
+        return response($xml, 200)->header('Content-Type', 'application/xml');
     }
 
     /**

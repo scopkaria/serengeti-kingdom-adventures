@@ -106,6 +106,7 @@ class HtmlSanitizerConfig
         $this->attributeSanitizers = [
             new Visitor\AttributeSanitizer\UrlAttributeSanitizer(),
             new Visitor\AttributeSanitizer\MetaRefreshAttributeSanitizer(),
+            new Visitor\AttributeSanitizer\LinkTargetAttributeSanitizer(),
         ];
     }
 
@@ -167,11 +168,13 @@ class HtmlSanitizerConfig
 
         foreach (W3CReference::BODY_ELEMENTS as $element => $isSafe) {
             if ($isSafe) {
-                $clone = $clone->allowElement($element, $attributes);
+                // usemap finds an image map by its name, and browsers expose no named property for map elements
+                $clone = $clone->allowElement($element, 'map' === $element ? [...$attributes, 'name'] : $attributes);
             }
         }
 
-        return $clone;
+        // Browsers merge the attributes of html and body into the elements of the page, so only their content is kept
+        return $clone->blockElement('html')->blockElement('body');
     }
 
     /**
@@ -236,6 +239,9 @@ class HtmlSanitizerConfig
      *
      * All other hosts will be dropped. By default all hosts are allowed
      * ($allowMediaHosts = null).
+     *
+     * When a list is given, data URLs are dropped as well from the elements that
+     * load a document or a stylesheet: embed, frame, iframe, link, object and portal.
      *
      * @param list<string>|null $allowMediaHosts
      */

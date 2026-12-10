@@ -2,46 +2,54 @@
 
 namespace Spatie\Crawler;
 
-use Exception;
 use Generator;
 use GuzzleHttp\Client;
 use GuzzleHttp\Pool;
 use GuzzleHttp\Psr7\Request;
-use GuzzleHttp\TransferStats;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\RequestOptions;
+use Psr\Http\Message\UriInterface;
 use Spatie\Browsershot\Browsershot;
-use Spatie\Crawler\Concerns\ConfiguresRequests;
-use Spatie\Crawler\Concerns\HasCrawlLimits;
-use Spatie\Crawler\Concerns\HasCrawlObservers;
-use Spatie\Crawler\Concerns\HasCrawlQueue;
-use Spatie\Crawler\Concerns\HasCrawlScope;
-use Spatie\Crawler\CrawlObservers\CollectUrlsObserver;
+use Spatie\Crawler\CrawlObservers\CrawlObserver;
 use Spatie\Crawler\CrawlObservers\CrawlObserverCollection;
+use Spatie\Crawler\CrawlProfiles\CrawlAllUrls;
+use Spatie\Crawler\CrawlProfiles\CrawlProfile;
 use Spatie\Crawler\CrawlQueues\ArrayCrawlQueue;
-use Spatie\Crawler\Enums\FinishReason;
-use Spatie\Crawler\Enums\ResourceType;
+use Spatie\Crawler\CrawlQueues\CrawlQueue;
 use Spatie\Crawler\Exceptions\InvalidCrawlRequestHandler;
-use Spatie\Crawler\Exceptions\MissingJavaScriptRenderer;
 use Spatie\Crawler\Handlers\CrawlRequestFailed;
 use Spatie\Crawler\Handlers\CrawlRequestFulfilled;
-use Spatie\Crawler\JavaScriptRenderers\BrowsershotRenderer;
-use Spatie\Crawler\JavaScriptRenderers\JavaScriptRenderer;
-use Spatie\Crawler\Throttlers\Throttle;
 use Spatie\Crawler\UrlParsers\LinkUrlParser;
-use Spatie\Crawler\UrlParsers\SitemapUrlParser;
-use Spatie\Crawler\UrlParsers\UrlParser;
 use Spatie\Robots\RobotsTxt;
+use Tree\Node\Node;
 
 class Crawler
 {
-    use ConfiguresRequests;
-    use HasCrawlLimits;
-    use HasCrawlObservers;
-    use HasCrawlQueue;
-    use HasCrawlScope;
-
     public const DEFAULT_USER_AGENT = '*';
 
-    protected string $baseUrl;
+    protected UriInterface $baseUrl;
+
+    protected CrawlObserverCollection $crawlObservers;
+
+    protected CrawlProfile $crawlProfile;
+
+    protected CrawlQueue $crawlQueue;
+
+    protected int $totalUrlCount = 0;
+
+    protected int $currentUrlCount = 0;
+
+    protected ?int $totalCrawlLimit = null;
+
+    protected ?int $currentCrawlLimit = null;
+
+    protected ?int $startedAt = null;
+
+    protected int $executionTime = 0;
+
+    protected ?int $totalExecutionTimeLimit = null;
+
+    protected ?int $currentExecutionTimeLimit = null;
 
     protected int $maximumResponseSize = 1024 * 1024 * 2;
 
@@ -51,7 +59,11 @@ class Crawler
 
     protected bool $rejectNofollowLinks = true;
 
-    protected ?JavaScriptRenderer $javaScriptRenderer = null;
+    protected Node $depthTree;
+
+    protected bool $executeJavaScript = false;
+
+    protected ?Browsershot $browsershot = null;
 
     protected ?RobotsTxt $robotsTxt = null;
 
@@ -59,105 +71,189 @@ class Crawler
 
     protected string $crawlRequestFailedClass;
 
-    protected ?UrlParser $urlParser = null;
+    protected string $urlParserClass;
 
     protected int $delayBetweenRequests = 0;
 
-    protected ?Throttle $throttle = null;
-
     protected array $allowedMimeTypes = [];
 
-    protected string $defaultScheme = 'https';
+    protected string $defaultScheme = 'http';
 
-    protected int $concurrency = 10;
+    protected static array $defaultClientOptions = [
+        RequestOptions::COOKIES => true,
+        RequestOptions::CONNECT_TIMEOUT => 10,
+        RequestOptions::TIMEOUT => 10,
+        RequestOptions::ALLOW_REDIRECTS => false,
+        RequestOptions::HEADERS => [
+            'User-Agent' => self::DEFAULT_USER_AGENT,
+        ],
+    ];
 
-    protected ?array $fakes = null;
-
-    protected bool $shouldStop = false;
-
-    protected ?\Closure $shouldStopCallback = null;
-
-    protected int $crawledUrlCount = 0;
-
-    protected int $failedUrlCount = 0;
-
-    /** @var array<string, TransferStats> */
-    protected array $transferStats = [];
-
-    /** @var array<int, ResourceType> */
-    protected array $extractResourceTypes = [ResourceType::Link];
-
-    public static function create(string $url, array $clientOptions = []): self
+    public static function create(array $clientOptions = []): static
     {
-        $crawler = new self($clientOptions);
+        $clientOptions = (count($clientOptions))
+            ? $clientOptions
+            : static::$defaultClientOptions;
 
-        $crawler->baseUrl = $url;
+        $client = new Client($clientOptions);
 
-        return $crawler;
+        return new static($client);
     }
 
-    public function __construct(array $clientOptions = [])
-    {
-        $merged = array_merge(static::$defaultClientOptions, $clientOptions);
-
-        // A null value explicitly removes a default option
-        $this->clientOptions = array_filter($merged, fn ($value) => $value !== null);
+    public function __construct(
+        protected Client $client,
+        protected int $concurrency = 10,
+    ) {
+        $this->crawlProfile = new CrawlAllUrls;
 
         $this->crawlQueue = new ArrayCrawlQueue;
+
         $this->crawlObservers = new CrawlObserverCollection;
+
         $this->crawlRequestFulfilledClass = CrawlRequestFulfilled::class;
+
         $this->crawlRequestFailedClass = CrawlRequestFailed::class;
+
+        $this->urlParserClass = LinkUrlParser::class;
     }
 
-    // Fluent configuration methods
-
-    public function depth(int $maximumDepth): self
+    public function getDefaultScheme(): string
     {
-        $this->maximumDepth = $maximumDepth;
+        return $this->defaultScheme;
+    }
+
+    public function setDefaultScheme(string $defaultScheme): self
+    {
+        $this->defaultScheme = $defaultScheme;
 
         return $this;
     }
 
-    public function concurrency(int $concurrency): self
+    public function setConcurrency(int $concurrency): self
     {
         $this->concurrency = $concurrency;
 
         return $this;
     }
 
-    public function delay(int $delayInMilliseconds): self
-    {
-        $this->delayBetweenRequests = ($delayInMilliseconds * 1000);
-
-        return $this;
-    }
-
-    public function throttle(Throttle $throttle): self
-    {
-        $this->throttle = $throttle;
-
-        return $this;
-    }
-
-    public function maxResponseSizeInBytes(int $maximumResponseSizeInBytes): self
+    public function setMaximumResponseSize(int $maximumResponseSizeInBytes): self
     {
         $this->maximumResponseSize = $maximumResponseSizeInBytes;
 
         return $this;
     }
 
-    public function allowedMimeTypes(array $types): self
+    public function getMaximumResponseSize(): ?int
+    {
+        return $this->maximumResponseSize;
+    }
+
+    public function setTotalCrawlLimit(int $totalCrawlLimit): self
+    {
+        $this->totalCrawlLimit = $totalCrawlLimit;
+
+        return $this;
+    }
+
+    public function getTotalCrawlLimit(): ?int
+    {
+        return $this->totalCrawlLimit;
+    }
+
+    public function getTotalCrawlCount(): int
+    {
+        return $this->totalUrlCount;
+    }
+
+    public function setCurrentCrawlLimit(int $currentCrawlLimit): self
+    {
+        $this->currentCrawlLimit = $currentCrawlLimit;
+
+        return $this;
+    }
+
+    public function getCurrentCrawlLimit(): ?int
+    {
+        return $this->currentCrawlLimit;
+    }
+
+    public function getCurrentCrawlCount(): int
+    {
+        return $this->currentUrlCount;
+    }
+
+    public function setTotalExecutionTimeLimit(int $totalExecutionTimeLimitInSecond): self
+    {
+        $this->totalExecutionTimeLimit = $totalExecutionTimeLimitInSecond;
+
+        return $this;
+    }
+
+    public function getTotalExecutionTimeLimit(): ?int
+    {
+        return $this->totalExecutionTimeLimit;
+    }
+
+    public function getTotalExecutionTime(): int
+    {
+        return $this->executionTime + $this->getCurrentExecutionTime();
+    }
+
+    public function setCurrentExecutionTimeLimit(int $currentExecutionTimeLimitInSecond): self
+    {
+        $this->currentExecutionTimeLimit = $currentExecutionTimeLimitInSecond;
+
+        return $this;
+    }
+
+    public function getCurrentExecutionTimeLimit(): ?int
+    {
+        return $this->currentExecutionTimeLimit;
+    }
+
+    public function getCurrentExecutionTime(): int
+    {
+        if (is_null($this->startedAt)) {
+            return 0;
+        }
+
+        return time() - $this->startedAt;
+    }
+
+    public function setMaximumDepth(int $maximumDepth): self
+    {
+        $this->maximumDepth = $maximumDepth;
+
+        return $this;
+    }
+
+    public function getMaximumDepth(): ?int
+    {
+        return $this->maximumDepth;
+    }
+
+    public function setDelayBetweenRequests(int $delayInMilliseconds): self
+    {
+        $this->delayBetweenRequests = ($delayInMilliseconds * 1000);
+
+        return $this;
+    }
+
+    public function getDelayBetweenRequests(): int
+    {
+        return $this->delayBetweenRequests;
+    }
+
+    public function setParseableMimeTypes(array $types): self
     {
         $this->allowedMimeTypes = $types;
 
         return $this;
     }
 
-    public function defaultScheme(string $defaultScheme): self
+    public function getParseableMimeTypes(): array
     {
-        $this->defaultScheme = $defaultScheme;
-
-        return $this;
+        return $this->allowedMimeTypes;
     }
 
     public function ignoreRobots(): self
@@ -174,7 +270,12 @@ class Crawler
         return $this;
     }
 
-    public function followNofollow(): self
+    public function mustRespectRobots(): bool
+    {
+        return $this->respectRobots;
+    }
+
+    public function acceptNofollowLinks(): self
     {
         $this->rejectNofollowLinks = false;
 
@@ -188,143 +289,88 @@ class Crawler
         return $this;
     }
 
-    // Resource type extraction
-
-    public function alsoExtract(ResourceType ...$types): self
+    public function mustRejectNofollowLinks(): bool
     {
-        foreach ($types as $type) {
-            if (! in_array($type, $this->extractResourceTypes, true)) {
-                $this->extractResourceTypes[] = $type;
-            }
-        }
+        return $this->rejectNofollowLinks;
+    }
+
+    public function getRobotsTxt(): ?RobotsTxt
+    {
+        return $this->robotsTxt;
+    }
+
+    public function setCrawlQueue(CrawlQueue $crawlQueue): self
+    {
+        $this->crawlQueue = $crawlQueue;
 
         return $this;
     }
 
-    public function extractAll(): self
+    public function getCrawlQueue(): CrawlQueue
     {
-        $this->extractResourceTypes = ResourceType::cases();
-
-        return $this;
+        return $this->crawlQueue;
     }
 
-    public function executeJavaScript(?JavaScriptRenderer $renderer = null): self
+    public function executeJavaScript(): self
     {
-        if ($renderer === null) {
-            if (! class_exists(Browsershot::class)) {
-                throw MissingJavaScriptRenderer::browsershotNotInstalled();
-            }
-
-            $renderer = new BrowsershotRenderer;
-        }
-
-        $this->javaScriptRenderer = $renderer;
+        $this->executeJavaScript = true;
 
         return $this;
     }
 
     public function doNotExecuteJavaScript(): self
     {
-        $this->javaScriptRenderer = null;
+        $this->executeJavaScript = false;
 
         return $this;
     }
 
-    public function urlParser(UrlParser $urlParser): self
+    public function mayExecuteJavascript(): bool
     {
-        $this->urlParser = $urlParser;
-
-        return $this;
+        return $this->executeJavaScript;
     }
 
-    public function parseSitemaps(): self
+    public function setCrawlObserver(CrawlObserver|array $crawlObservers): self
     {
-        $this->urlParser = new SitemapUrlParser;
-
-        return $this;
-    }
-
-    public function fake(array $fakes): self
-    {
-        $this->fakes = $fakes;
-
-        return $this;
-    }
-
-    /**
-     * Register a callback that is evaluated before scheduling each next request.
-     * Returning true interrupts the crawl and makes start() return FinishReason::Interrupted.
-     *
-     * @param  callable(self):bool  $shouldStopCallback
-     */
-    public function shouldStopCallback(callable $shouldStopCallback): self
-    {
-        $this->shouldStopCallback = $shouldStopCallback instanceof \Closure
-            ? $shouldStopCallback
-            : \Closure::fromCallable($shouldStopCallback);
-
-        return $this;
-    }
-
-    public function start(): FinishReason
-    {
-        $this->shouldStop = false;
-        $this->crawledUrlCount = 0;
-        $this->failedUrlCount = 0;
-        $this->currentUrlCount = 0;
-        $this->startedAt = time();
-
-        $baseUrl = $this->normalizeBaseUrl($this->baseUrl);
-        $this->baseUrl = $baseUrl;
-
-        $this->totalUrlCount = $this->crawlQueue->getProcessedUrlCount();
-
-        $client = $this->buildClient();
-
-        $this->resolveScope();
-
-        if ($this->respectRobots) {
-            $this->robotsTxt = $this->createRobotsTxt($client);
+        if (! is_array($crawlObservers)) {
+            $crawlObservers = [$crawlObservers];
         }
 
-        $this->addToCrawlQueue(new CrawlUrl($this->baseUrl));
-
-        $this->registerSignalHandlers();
-
-        try {
-            $this->startCrawlingQueue($client);
-        } finally {
-            $this->unregisterSignalHandlers();
-        }
-
-        $finishReason = match (true) {
-            $this->shouldStop => FinishReason::Interrupted,
-            $this->reachedCrawlLimits() => FinishReason::CrawlLimitReached,
-            $this->reachedTimeLimits() => FinishReason::TimeLimitReached,
-            default => FinishReason::Completed,
-        };
-
-        $this->crawlObservers->finishedCrawling($finishReason, $this->getCrawlProgress());
-
-        $this->executionTime += time() - $this->startedAt;
-        $this->startedAt = null;
-
-        return $finishReason;
+        return $this->setCrawlObservers($crawlObservers);
     }
 
-    /** @return array<CrawledUrl> */
-    public function foundUrls(): array
+    public function setCrawlObservers(array $crawlObservers): self
     {
-        $collector = new CollectUrlsObserver;
+        $this->crawlObservers = new CrawlObserverCollection($crawlObservers);
 
-        $this->crawlObservers->addObserver($collector);
-
-        $this->start();
-
-        return $collector->getUrls();
+        return $this;
     }
 
-    public function fulfilledHandler(string $crawlRequestFulfilledClass): self
+    public function addCrawlObserver(CrawlObserver $crawlObserver): self
+    {
+        $this->crawlObservers->addObserver($crawlObserver);
+
+        return $this;
+    }
+
+    public function getCrawlObservers(): CrawlObserverCollection
+    {
+        return $this->crawlObservers;
+    }
+
+    public function setCrawlProfile(CrawlProfile $crawlProfile): self
+    {
+        $this->crawlProfile = $crawlProfile;
+
+        return $this;
+    }
+
+    public function getCrawlProfile(): CrawlProfile
+    {
+        return $this->crawlProfile;
+    }
+
+    public function setCrawlFulfilledHandlerClass(string $crawlRequestFulfilledClass): self
     {
         $baseClass = CrawlRequestFulfilled::class;
 
@@ -337,7 +383,7 @@ class Crawler
         return $this;
     }
 
-    public function failedHandler(string $crawlRequestFailedClass): self
+    public function setCrawlFailedHandlerClass(string $crawlRequestFailedClass): self
     {
         $baseClass = CrawlRequestFailed::class;
 
@@ -350,154 +396,164 @@ class Crawler
         return $this;
     }
 
-    // Getters
+    public function setUrlParserClass(string $urlParserClass): self
+    {
+        $this->urlParserClass = $urlParserClass;
 
-    public function getBaseUrl(): string
+        return $this;
+    }
+
+    public function getUrlParserClass(): string
+    {
+        return $this->urlParserClass;
+    }
+
+    public function setBrowsershot(Browsershot $browsershot)
+    {
+        $this->browsershot = $browsershot;
+
+        return $this;
+    }
+
+    public function setUserAgent(string $userAgent): self
+    {
+        $clientOptions = $this->client->getConfig();
+
+        $headers = array_change_key_case($clientOptions['headers']);
+        $headers['user-agent'] = $userAgent;
+
+        $clientOptions['headers'] = $headers;
+
+        $this->client = new Client($clientOptions);
+
+        return $this;
+    }
+
+    public function getUserAgent(): string
+    {
+        $headers = $this->client->getConfig('headers');
+
+        foreach (array_keys($headers) as $name) {
+            if (strtolower($name) === 'user-agent') {
+                return (string) $headers[$name];
+            }
+        }
+
+        return static::DEFAULT_USER_AGENT;
+    }
+
+    public function getBrowsershot(): Browsershot
+    {
+        if (! $this->browsershot) {
+            $this->browsershot = new Browsershot;
+        }
+
+        return $this->browsershot;
+    }
+
+    public function getBaseUrl(): UriInterface
     {
         return $this->baseUrl;
     }
 
-    public function getMaximumDepth(): ?int
+    public function startCrawling(UriInterface|string $baseUrl)
     {
-        return $this->maximumDepth;
-    }
+        $this->startedAt = time();
 
-    public function getMaximumResponseSize(): int
-    {
-        return $this->maximumResponseSize;
-    }
-
-    public function getDelayBetweenRequests(): int
-    {
-        return $this->delayBetweenRequests;
-    }
-
-    public function getThrottle(): ?Throttle
-    {
-        return $this->throttle;
-    }
-
-    public function getAllowedMimeTypes(): array
-    {
-        return $this->allowedMimeTypes;
-    }
-
-    public function getDefaultScheme(): string
-    {
-        return $this->defaultScheme;
-    }
-
-    public function mustRespectRobots(): bool
-    {
-        return $this->respectRobots;
-    }
-
-    public function mustRejectNofollowLinks(): bool
-    {
-        return $this->rejectNofollowLinks;
-    }
-
-    public function getRobotsTxt(): ?RobotsTxt
-    {
-        return $this->robotsTxt;
-    }
-
-    public function getUrlParser(): UrlParser
-    {
-        if ($this->urlParser !== null) {
-            return $this->urlParser;
+        if (! $baseUrl instanceof UriInterface) {
+            $baseUrl = new Uri($baseUrl);
         }
 
-        return new LinkUrlParser($this->rejectNofollowLinks, $this->extractResourceTypes);
-    }
-
-    public function getJavaScriptRenderer(): ?JavaScriptRenderer
-    {
-        return $this->javaScriptRenderer;
-    }
-
-    public function mayExecuteJavascript(): bool
-    {
-        return $this->javaScriptRenderer !== null;
-    }
-
-    public function setTransferStats(string $url, TransferStats $stats): void
-    {
-        $this->transferStats[$url] = $stats;
-    }
-
-    public function getTransferStats(string $url): ?TransferStats
-    {
-        return $this->transferStats[$url] ?? null;
-    }
-
-    public function recordCrawled(): void
-    {
-        $this->crawledUrlCount++;
-    }
-
-    public function recordFailed(): void
-    {
-        $this->failedUrlCount++;
-    }
-
-    public function getCrawlProgress(): CrawlProgress
-    {
-        return new CrawlProgress(
-            urlsCrawled: $this->crawledUrlCount,
-            urlsFailed: $this->failedUrlCount,
-            urlsFound: $this->crawlQueue->getUrlCount(),
-            urlsPending: $this->crawlQueue->getPendingUrlCount(),
-        );
-    }
-
-    public function hasReachedLimits(): bool
-    {
-        return $this->shouldStop
-            || $this->reachedCrawlLimits()
-            || $this->reachedTimeLimits();
-    }
-
-    public function applyDelay(): void
-    {
-        if ($this->throttle !== null) {
-            $this->throttle->sleep();
-
-            return;
+        if ($baseUrl->getScheme() === '') {
+            $baseUrl = $baseUrl->withScheme($this->defaultScheme);
         }
 
-        usleep($this->delayBetweenRequests);
+        if ($baseUrl->getPath() === '') {
+            $baseUrl = $baseUrl->withPath('/');
+        }
+
+        $this->totalUrlCount = $this->crawlQueue->getProcessedUrlCount();
+
+        $this->baseUrl = $baseUrl;
+
+        $crawlUrl = CrawlUrl::create($this->baseUrl);
+
+        if ($this->respectRobots) {
+            $this->robotsTxt = $this->createRobotsTxt($crawlUrl->url);
+        }
+
+        if ($this->shouldAddToCrawlQueue($crawlUrl)) {
+            $this->addToCrawlQueue($crawlUrl);
+        }
+
+        $this->depthTree = new Node((string) $this->baseUrl);
+
+        $this->startCrawlingQueue();
+
+        foreach ($this->crawlObservers as $crawlObserver) {
+            $crawlObserver->finishedCrawling();
+        }
+
+        $this->executionTime += time() - $this->startedAt;
+        $this->startedAt = null; // To reset currentExecutionTime
     }
 
-    // Internal methods
-
-    protected function normalizeBaseUrl(string $baseUrl): string
+    public function addToDepthTree(UriInterface $url, UriInterface $parentUrl, ?Node $node = null, ?UriInterface $originalUrl = null): ?Node
     {
-        $parsed = parse_url($baseUrl);
-
-        if (! isset($parsed['scheme'])) {
-            $baseUrl = $this->defaultScheme.'://'.$baseUrl;
+        if (is_null($this->maximumDepth)) {
+            return new Node((string) $url);
         }
 
-        $parsed = parse_url($baseUrl);
+        $node = $node ?? $this->depthTree;
 
-        if (! isset($parsed['path']) || $parsed['path'] === '') {
-            $baseUrl .= '/';
+        $returnNode = null;
+
+        if ($node->getValue() === (string) $parentUrl || $node->getValue() === (string) $originalUrl) {
+            $newNode = new Node((string) $url);
+
+            $node->addChild($newNode);
+
+            return $newNode;
         }
 
-        return $baseUrl;
+        foreach ($node->getChildren() as $currentNode) {
+            $returnNode = $this->addToDepthTree($url, $parentUrl, $currentNode, $originalUrl);
+
+            if (! is_null($returnNode)) {
+                break;
+            }
+        }
+
+        return $returnNode;
     }
 
-    protected function startCrawlingQueue(Client $client): void
+    protected function shouldAddToCrawlQueue($crawlUrl): bool
+    {
+        if (! $this->respectRobots) {
+            return true;
+        }
+
+        if ($this->robotsTxt === null) {
+            return false;
+        }
+
+        if ($this->robotsTxt->allows((string) $crawlUrl->url, $this->getUserAgent())) {
+            return true;
+        }
+
+        return false;
+    }
+
+    protected function startCrawlingQueue(): void
     {
         while (
-            $this->shouldStop === false &&
             $this->reachedCrawlLimits() === false &&
             $this->reachedTimeLimits() === false &&
             $this->crawlQueue->hasPendingUrls()
         ) {
-            $pool = new Pool($client, $this->getCrawlRequests(), [
+            $pool = new Pool($this->client, $this->getCrawlRequests(), [
                 'concurrency' => $this->concurrency,
+                'options' => $this->client->getConfig(),
                 'fulfilled' => new $this->crawlRequestFulfilledClass($this),
                 'rejected' => new $this->crawlRequestFailedClass($this),
             ]);
@@ -508,16 +564,15 @@ class Crawler
         }
     }
 
-    protected function createRobotsTxt(Client $client): RobotsTxt
+    protected function createRobotsTxt(UriInterface $uri): RobotsTxt
     {
         try {
-            $parsed = parse_url($this->baseUrl);
-            $robotsUrl = ($parsed['scheme'] ?? 'https').'://'.($parsed['host'] ?? '').(isset($parsed['port']) ? ':'.$parsed['port'] : '').'/robots.txt';
-            $response = $client->get($robotsUrl);
+            $robotsUrl = (string) $uri->withPath('/robots.txt');
+            $response = $this->client->get($robotsUrl);
             $content = (string) $response->getBody();
 
             return new RobotsTxt($content);
-        } catch (Exception $exception) {
+        } catch (\Exception $exception) {
             return new RobotsTxt('');
         }
     }
@@ -525,73 +580,73 @@ class Crawler
     protected function getCrawlRequests(): Generator
     {
         while (
-            $this->shouldStop === false &&
             $this->reachedCrawlLimits() === false &&
             $this->reachedTimeLimits() === false &&
             $crawlUrl = $this->crawlQueue->getPendingUrl()
         ) {
-            if ($this->shouldStopCallback !== null && ($this->shouldStopCallback)($this)) {
-                $this->shouldStop = true;
-
-                break;
-            }
-
-            if ($this->crawlQueue->hasAlreadyBeenProcessed($crawlUrl)) {
+            if (
+                $this->crawlProfile->shouldCrawl($crawlUrl->url) === false ||
+                $this->crawlQueue->hasAlreadyBeenProcessed($crawlUrl)
+            ) {
                 $this->crawlQueue->markAsProcessed($crawlUrl);
 
                 continue;
             }
 
-            $shouldCrawl = $this->matchesAlwaysCrawl($crawlUrl->url)
-                || $this->getCrawlProfile()->shouldCrawl($crawlUrl->url);
-
-            if (! $shouldCrawl) {
-                $this->crawlQueue->markAsProcessed($crawlUrl);
-
-                continue;
+            foreach ($this->crawlObservers as $crawlObserver) {
+                $crawlObserver->willCrawl($crawlUrl->url, $crawlUrl->linkText);
             }
-
-            $this->crawlObservers->willCrawl($crawlUrl);
 
             $this->totalUrlCount++;
             $this->currentUrlCount++;
             $this->crawlQueue->markAsProcessed($crawlUrl);
 
-            yield $crawlUrl->id => new Request('GET', $crawlUrl->url);
+            yield $crawlUrl->getId() => new Request('GET', $crawlUrl->url);
         }
     }
 
-    protected function registerSignalHandlers(): void
+    public function addToCrawlQueue(CrawlUrl $crawlUrl): self
     {
-        if (! $this->canHandleSignals()) {
-            return;
+        if (! $this->getCrawlProfile()->shouldCrawl($crawlUrl->url)) {
+            return $this;
         }
 
-        pcntl_async_signals(true);
-
-        pcntl_signal(SIGINT, function () {
-            $this->shouldStop = true;
-        });
-
-        pcntl_signal(SIGTERM, function () {
-            $this->shouldStop = true;
-        });
-    }
-
-    protected function unregisterSignalHandlers(): void
-    {
-        if (! $this->canHandleSignals()) {
-            return;
+        if ($this->getCrawlQueue()->has($crawlUrl->url)) {
+            return $this;
         }
 
-        pcntl_signal(SIGINT, SIG_DFL);
-        pcntl_signal(SIGTERM, SIG_DFL);
+        $this->crawlQueue->add($crawlUrl);
+
+        return $this;
     }
 
-    protected function canHandleSignals(): bool
+    public function reachedCrawlLimits(): bool
     {
-        return extension_loaded('pcntl')
-            && function_exists('pcntl_async_signals')
-            && function_exists('pcntl_signal');
+        $totalCrawlLimit = $this->getTotalCrawlLimit();
+        if (! is_null($totalCrawlLimit) && $this->getTotalCrawlCount() >= $totalCrawlLimit) {
+            return true;
+        }
+
+        $currentCrawlLimit = $this->getCurrentCrawlLimit();
+        if (! is_null($currentCrawlLimit) && $this->getCurrentCrawlCount() >= $currentCrawlLimit) {
+            return true;
+        }
+
+        return false;
+    }
+
+    public function reachedTimeLimits(): bool
+    {
+        $totalExecutionTimeLimit = $this->getTotalExecutionTimeLimit();
+        if (! is_null($totalExecutionTimeLimit) && $this->getTotalExecutionTime() >= $totalExecutionTimeLimit) {
+            return true;
+        }
+
+        $currentExecutionTimeLimit = $this->getCurrentExecutionTimeLimit();
+        if (! is_null($currentExecutionTimeLimit) && $this->getCurrentExecutionTime() >= $currentExecutionTimeLimit) {
+            return true;
+        }
+
+        return false;
     }
 }
