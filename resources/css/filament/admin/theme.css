@@ -1,0 +1,186 @@
+@import '../../../../vendor/filament/filament/resources/css/theme.css';
+
+@source '../../../../app/Filament/**/*';
+@source '../../../../resources/views/filament/**/*';
+@source '../../../../resources/views/livewire/media-*.blade.php';
+
+/*
+ * Serengeti Kingdom Adventures admin: the website's palette (espresso, safari gold, warm paper)
+ * and typefaces (Montserrat, Cormorant Garamond for headings) on top of Filament's design system.
+ */
+@theme {
+    --font-display: 'Cormorant Garamond', ui-serif, Georgia, serif;
+}
+
+:root {
+    --es-espresso: #2a1609;
+    --es-espresso-soft: #351c0c;
+    --es-espresso-line: rgba(255, 255, 255, 0.07);
+    --es-paper: #fbf6f1;
+    --es-gold: #cf8455;
+    --es-gold-strong: #dca47f;
+}
+
+/* Page canvas */
+.fi-body {
+    background-color: var(--es-paper);
+}
+
+.dark .fi-body {
+    background-color: #1f1007;
+}
+
+/* Sidebar: dark espresso in both modes, gold for the current page. */
+.fi-sidebar {
+    background-color: var(--es-espresso);
+    border-inline-end: 1px solid var(--es-espresso-line);
+}
+
+.fi-sidebar-header {
+    background-color: var(--es-espresso);
+    border-bottom: 1px solid var(--es-espresso-line);
+    box-shadow: none;
+}
+
+.fi-sidebar .fi-logo {
+    color: #fff;
+}
+
+.fi-sidebar-group-label {
+    color: rgba(255, 255, 255, 0.42);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+}
+
+.fi-sidebar-group-collapse-btn,
+.fi-sidebar-open-collapse-sidebar-btn,
+.fi-sidebar-close-collapse-sidebar-btn {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.fi-sidebar-item-btn {
+    border-radius: 0.6rem;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.fi-sidebar-item-label {
+    color: rgba(255, 255, 255, 0.78);
+    font-weight: 500;
+}
+
+.fi-sidebar-item-icon {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+.fi-sidebar-item-btn:hover {
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.fi-sidebar-item-btn:hover .fi-sidebar-item-label,
+.fi-sidebar-item-btn:hover .fi-sidebar-item-icon {
+    color: #fff;
+}
+
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn {
+    background-color: rgba(207, 132, 85, 0.16);
+    box-shadow: inset 3px 0 0 var(--es-gold);
+}
+
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn .fi-sidebar-item-label {
+    color: var(--es-gold-strong);
+    font-weight: 600;
+}
+
+.fi-sidebar-item.fi-active > .fi-sidebar-item-btn .fi-sidebar-item-icon {
+    color: var(--es-gold-strong);
+}
+
+.fi-sidebar-item-grouped-border-part {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+.fi-sidebar-footer {
+    border-top: 1px solid var(--es-espresso-line);
+}
+
+/* Top bar */
+.fi-topbar {
+    background-color: rgba(255, 255, 255, 0.85);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(20, 17, 15, 0.06);
+    box-shadow: none;
+}
+
+.dark .fi-topbar {
+    background-color: rgba(42, 22, 9, 0.85);
+    border-bottom-color: var(--es-espresso-line);
+}
+
+/* Page headers: the website's display serif. */
+.fi-header-heading,
+.fi-simple-header-heading {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+
+.fi-header-subheading {
+    max-width: 48rem;
+}
+
+/* Cards: sections, tables and stats. */
+.fi-section:not(.fi-section-not-contained),
+.fi-ta-ctn,
+.fi-wi-stats-overview-stat {
+    border-radius: 1rem;
+    box-shadow: 0 1px 2px rgba(20, 17, 15, 0.04), 0 8px 24px -12px rgba(20, 17, 15, 0.12);
+}
+
+.fi-section-header-heading {
+    font-weight: 600;
+}
+
+.fi-wi-stats-overview-stat-value {
+    font-family: var(--font-display);
+    font-weight: 500;
+}
+
+/* Tabs in forms read as a clear step bar. */
+.fi-tabs {
+    border-radius: 0.9rem;
+}
+
+.fi-tabs-item-label {
+    font-weight: 600;
+}
+
+/* Sign-in screen */
+.fi-simple-layout {
+    background:
+        radial-gradient(circle at 20% 10%, rgba(207, 132, 85, 0.18), transparent 45%),
+        radial-gradient(circle at 85% 90%, rgba(154, 100, 68, 0.14), transparent 45%),
+        var(--es-paper);
+}
+
+.dark .fi-simple-layout {
+    background:
+        radial-gradient(circle at 20% 10%, rgba(207, 132, 85, 0.12), transparent 45%),
+        #1f1007;
+}
+
+.fi-simple-main {
+    border-radius: 1.25rem;
+    box-shadow: 0 30px 60px -30px rgba(20, 17, 15, 0.35);
+}
+
+/* Name mark: white on the dark sidebar, espresso on the light sign-in page. */
+.es-brand {
+    color: var(--es-espresso);
+}
+
+.dark .es-brand,
+.fi-sidebar .es-brand {
+    color: #fff;
+}

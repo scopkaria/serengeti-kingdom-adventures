@@ -1,0 +1,239 @@
+@import 'tailwindcss';
+@import './safari-map.css';
+@import './journal.css';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'Montserrat', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-display: 'Cormorant Garamond', ui-serif, Georgia, serif;
+
+    /* Serengeti Kingdom brand: cream to terracotta to rust (#C16734, #743B19, #46230E).
+       50 is the page background, 100 the hairline border colour, 400 the accent on dark
+       backgrounds, 600 the accent dark enough for text and buttons on white (5.5:1). */
+    --color-safari-50: #fbf6f1;
+    --color-safari-100: #f3e6da;
+    --color-safari-200: #e8cbb3;
+    --color-safari-300: #dca47f;
+    --color-safari-400: #cf8455;
+    --color-safari-500: #c16734;
+    --color-safari-600: #a5522a;
+    --color-safari-700: #743b19;
+    --color-safari-800: #5a2d13;
+    --color-safari-900: #46230e;
+
+    /* Warm near-black brown text. */
+    --color-ink-900: #1a110b;
+    --color-ink-800: #2e1f15;
+    --color-ink-700: #4d3828;
+    --color-ink-600: #6e5444;
+    --color-ink-500: #8f7564;
+
+    /* Deep brand brown (#41220E family), used for the footer and dark full-bleed sections. */
+    --color-espresso-950: #2a1609;
+    --color-espresso-900: #351c0c;
+    --color-espresso-800: #46230e;
+}
+
+[x-cloak] {
+    display: none !important;
+}
+
+@layer base {
+    html {
+        scroll-behavior: smooth;
+    }
+
+    body {
+        @apply bg-safari-50 text-ink-900 antialiased;
+        /* Nothing may make the page wider than the screen. "clip" (unlike "hidden") keeps
+           the sticky header working, as it does not make the body a scroll container. */
+        overflow-x: clip;
+    }
+
+    h1, h2, h3, h4 {
+        font-family: var(--font-display);
+    }
+}
+
+@layer components {
+    /* Small tracked uppercase label, optionally preceded by an icon slot — Micato's
+       "eyebrow" pattern used above nearly every section heading. */
+    .eyebrow {
+        @apply flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.24em] text-safari-600;
+    }
+
+    /* Tiny wide-tracked capitals for labels above headings and on cards. */
+    .label-caps {
+        @apply text-[11px] font-medium uppercase tracking-[0.24em];
+    }
+
+    /* Editorial headings: light italic Cormorant Garamond, tight leading. */
+    .heading-hero {
+        @apply font-display text-5xl font-light italic leading-[1.05] tracking-tight sm:text-6xl lg:text-7xl xl:text-8xl;
+    }
+
+    .heading-xl {
+        @apply font-display text-4xl font-light italic leading-[1.1] tracking-tight sm:text-5xl lg:text-6xl;
+    }
+
+    .heading-lg {
+        @apply font-display text-3xl font-normal italic leading-[1.15] tracking-tight sm:text-4xl lg:text-[2.75rem];
+    }
+
+    /* Generous vertical rhythm shared by the homepage sections. */
+    .section-pad {
+        @apply py-20 sm:py-24 lg:py-32;
+    }
+
+    .section-kicker {
+        @apply font-display text-lg italic text-safari-600;
+    }
+
+    /* Buttons: outlined = secondary action, solid = brand CTA, dark = on dark/photo backgrounds.
+       (Each variant repeats the base layout classes rather than composing a shared ".btn" —
+       Tailwind v4's @apply only accepts real utilities, not custom classes, inside @layer.) */
+    .btn-outline {
+        @apply inline-flex items-center justify-center gap-2 rounded-sm border border-ink-900 px-6 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-ink-900 transition hover:bg-ink-900 hover:text-white;
+    }
+
+    .btn-solid {
+        @apply inline-flex items-center justify-center gap-2 rounded-sm bg-safari-600 px-6 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-safari-700;
+    }
+
+    .btn-dark {
+        @apply inline-flex items-center justify-center gap-2 rounded-sm bg-espresso-950 px-6 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-espresso-800;
+    }
+
+    .btn-outline-light {
+        @apply inline-flex items-center justify-center gap-2 rounded-sm border border-white/70 px-6 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-white hover:text-ink-900;
+    }
+}
+
+.prose-content :where(h2) {
+    @apply mt-8 mb-3 text-2xl font-semibold text-ink-900;
+}
+
+.prose-content :where(h3) {
+    @apply mt-6 mb-2 text-xl font-semibold text-ink-900;
+}
+
+.prose-content :where(p) {
+    @apply mb-4 leading-relaxed text-ink-800;
+}
+
+.prose-content :where(ul) {
+    @apply mb-4 list-disc pl-6 space-y-1 text-ink-800;
+}
+
+.prose-content :where(ol) {
+    @apply mb-4 list-decimal pl-6 space-y-2 text-ink-800;
+}
+
+.prose-content :where(a) {
+    @apply text-safari-600 underline underline-offset-2 hover:text-safari-700;
+}
+
+.prose-content :where(img) {
+    @apply my-8 aspect-[4/3] w-full rounded-2xl object-cover shadow-sm;
+}
+
+.prose-content :where(details) {
+    @apply mb-3 rounded-xl border border-safari-100 bg-white px-5 py-4;
+}
+
+.prose-content :where(summary) {
+    @apply cursor-pointer list-none font-display text-base font-semibold text-ink-900 marker:content-none;
+}
+
+.prose-content :where(summary)::-webkit-details-marker {
+    display: none;
+}
+
+.prose-content :where(summary)::after {
+    content: '+';
+    float: right;
+    color: var(--color-safari-600);
+}
+
+.prose-content :where(details[open] summary)::after {
+    content: '\2212';
+}
+
+.prose-content :where(details p) {
+    @apply mb-0 mt-3;
+}
+
+/* Destination page: the "Highlights" rich text renders as a grid of cards, and the
+   overview gets a larger lead paragraph. */
+.destination-highlights :where(ul) {
+    @apply grid gap-4 sm:grid-cols-2 lg:grid-cols-3;
+}
+
+.destination-highlights :where(li) {
+    @apply relative rounded-2xl bg-white p-6 pl-16 leading-relaxed text-ink-700 shadow-sm ring-1 ring-safari-100;
+}
+
+.destination-highlights :where(li)::before {
+    content: '';
+    @apply absolute left-6 top-6 h-6 w-6 rounded-full bg-safari-600;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill-rule='evenodd' d='M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z' clip-rule='evenodd'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.destination-highlights :where(li strong) {
+    @apply mb-1 block font-display text-lg font-semibold text-ink-900;
+}
+
+.destination-highlights :where(p) {
+    @apply mb-4 max-w-3xl leading-relaxed text-ink-700;
+}
+
+.destination-prose > :where(p:first-child) {
+    @apply text-lg leading-relaxed text-ink-900;
+}
+
+/* Wishlist hearts (components/wishlist-heart.blade.php, state set by resources/js/wishlist.js). */
+@layer components {
+    .wishlist-heart__icon {
+        fill: transparent;
+        transition: fill 0.2s ease, transform 0.2s ease;
+    }
+
+    .wishlist-heart[aria-pressed="true"] {
+        color: #b8432f;
+    }
+
+    .wishlist-heart[aria-pressed="true"] .wishlist-heart__icon {
+        fill: currentColor;
+    }
+
+    .wishlist-heart.is-popping .wishlist-heart__icon {
+        animation: wishlist-pop 0.35s ease;
+    }
+
+    .wishlist-heart__saved,
+    .wishlist-heart[aria-pressed="true"] .wishlist-heart__save {
+        display: none;
+    }
+
+    .wishlist-heart[aria-pressed="true"] .wishlist-heart__saved {
+        display: inline;
+    }
+
+    .wishlist-heart[aria-busy="true"] {
+        opacity: 0.6;
+        pointer-events: none;
+    }
+
+    @keyframes wishlist-pop {
+        50% { transform: scale(1.35); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .wishlist-heart.is-popping .wishlist-heart__icon {
+            animation: none;
+        }
+    }
+}

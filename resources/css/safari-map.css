@@ -1,0 +1,471 @@
+/*
+ * Route and destination maps (x-safari-map, resources/js/safari-map.js).
+ * Deliberately not in a cascade layer: Leaflet's own stylesheet is unlayered, and these
+ * rules need to win over it.
+ */
+
+.safari-map {
+    border: 1px solid #d9c3ad;
+    box-shadow: 0 0 0 5px #fffaf2, 0 0 0 6px #d9c3ad, 0 18px 40px -24px rgb(20 17 15 / 0.45);
+    margin-left: 6px;
+    margin-right: 6px;
+    width: calc(100% - 12px);
+}
+
+.safari-map.leaflet-container,
+.safari-map .leaflet-container {
+    font-family: inherit;
+    background: #efe4d2;
+}
+
+/* The free OpenStreetMap tiles, toned into a warm, quiet parchment backdrop. */
+.safari-map .safari-map__tiles {
+    filter: sepia(0.22) saturate(1.15) brightness(1.03) contrast(0.94);
+}
+
+/* Pins: a round destination photo with a numbered badge. */
+.safari-pin {
+    border-radius: 9999px;
+}
+
+.safari-pin__photo {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 9999px;
+    border: 3px solid #fffaf2;
+    background-color: #a5522a;
+    background-position: center;
+    background-size: cover;
+    box-shadow: 0 0 0 2px #a5522a, 0 6px 14px rgb(20 17 15 / 0.4);
+    transition: transform 0.2s ease;
+}
+
+.safari-pin:hover .safari-pin__photo,
+.safari-pin:focus .safari-pin__photo {
+    transform: scale(1.08);
+}
+
+.safari-pin__badge {
+    position: absolute;
+    top: -6px;
+    left: -6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 5px;
+    border-radius: 9999px;
+    border: 2px solid #fffaf2;
+    background: #2a1609;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 2px 5px rgb(20 17 15 / 0.35);
+}
+
+.safari-pin__badge svg {
+    width: 12px;
+    height: 12px;
+}
+
+.safari-pin--start .safari-pin__photo {
+    box-shadow: 0 0 0 2px #b8432f, 0 6px 14px rgb(20 17 15 / 0.4);
+}
+
+.safari-pin--start .safari-pin__badge {
+    background: #b8432f;
+}
+
+.safari-pin--plain .safari-pin__photo {
+    background-image: linear-gradient(135deg, #cf8455, #a5522a);
+}
+
+.safari-pin--other .safari-pin__photo {
+    border-width: 2px;
+    background: #a5522a;
+    box-shadow: 0 2px 5px rgb(20 17 15 / 0.35);
+}
+
+/* Plane and car symbols on the legs. */
+.safari-leg span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    background: #fffaf2;
+    box-shadow: 0 1px 4px rgb(20 17 15 / 0.35);
+}
+
+.safari-leg svg {
+    width: 16px;
+    height: 16px;
+}
+
+.safari-leg--flight {
+    color: #2a1609;
+}
+
+.safari-leg--drive {
+    color: #a5522a;
+}
+
+/* Name labels beside the pins. */
+.safari-map .leaflet-tooltip.safari-callout {
+    padding: 6px 12px 7px;
+    border: 1px solid #d9c3ad;
+    border-radius: 3px;
+    background: #fffaf2;
+    box-shadow: 0 4px 12px rgb(20 17 15 / 0.2);
+    color: #2a1609;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+.safari-map .leaflet-tooltip.safari-callout::before {
+    display: none;
+}
+
+.safari-callout__name {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.safari-callout__note {
+    display: block;
+    margin-top: 1px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #a5522a;
+}
+
+.safari-map .leaflet-tooltip.safari-callout--small {
+    padding: 3px 9px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* Legend, compass and scale. */
+.safari-map-legend {
+    margin: 0 0 12px 12px !important;
+    padding: 10px 14px;
+    border: 1px solid #d9c3ad;
+    border-radius: 3px;
+    background: rgb(255 250 242 / 0.95);
+    box-shadow: 0 4px 12px rgb(20 17 15 / 0.15);
+    font-size: 12px;
+    color: #2a1609;
+}
+
+.safari-map-legend ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.safari-map-legend li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 3px 0;
+}
+
+.safari-map-legend__line {
+    display: block;
+    width: 30px;
+    height: 0;
+    flex-shrink: 0;
+}
+
+.safari-map-legend__line--flight {
+    border-top: 3px dotted #2a1609;
+}
+
+.safari-map-legend__line--drive {
+    border-top: 4px solid #a5522a;
+    border-radius: 2px;
+}
+
+.safari-map-legend__stop {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin: 0 5px;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: #2a1609;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.safari-map-legend__park {
+    display: block;
+    width: 20px;
+    height: 20px;
+    margin: 0 5px;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: rgb(111 143 58 / 0.35);
+}
+
+.safari-map-compass {
+    margin: 10px 10px 0 0 !important;
+    width: 58px;
+    pointer-events: none;
+    filter: drop-shadow(0 3px 6px rgb(20 17 15 / 0.25));
+}
+
+.safari-map .leaflet-control-scale-line {
+    border-color: #2a1609;
+    background: rgb(255 250 242 / 0.85);
+    color: #2a1609;
+    font-size: 10px;
+}
+
+.safari-map .leaflet-bar a {
+    background: #fffaf2;
+    color: #2a1609;
+    border-bottom-color: #d9c3ad;
+}
+
+.safari-map .leaflet-bar {
+    border: 1px solid #d9c3ad;
+    box-shadow: 0 4px 12px rgb(20 17 15 / 0.15);
+}
+
+.safari-map .leaflet-control-attribution {
+    background: rgb(255 250 242 / 0.8);
+    font-size: 10px;
+}
+
+/* Cards opened by pressing a pin. */
+.safari-map .leaflet-popup-content-wrapper {
+    overflow: hidden;
+    padding: 0;
+    border-radius: 3px;
+    background: #fffaf2;
+    box-shadow: 0 12px 30px rgb(20 17 15 / 0.3);
+}
+
+.safari-map .leaflet-popup-content {
+    margin: 0;
+    padding: 0 0 16px;
+    width: 220px !important;
+}
+
+/* Close button sits on the photo or beside the title. */
+.safari-map .leaflet-popup-close-button {
+    top: 6px !important;
+    right: 6px !important;
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 9999px;
+    background: rgb(255 250 242 / 0.9) !important;
+    color: #2a1609 !important;
+    font: 18px/22px sans-serif !important;
+}
+
+.safari-map .leaflet-popup-tip {
+    background: #fffaf2;
+}
+
+.safari-map .leaflet-popup-content .safari-map-popup-image {
+    display: block;
+    width: 100%;
+    height: 110px;
+    object-fit: cover;
+}
+
+.safari-map .leaflet-popup-content .safari-map-popup-title {
+    margin: 14px 36px 0 16px;
+    line-height: 1.25;
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 600;
+    color: #2a1609;
+}
+
+.safari-map .leaflet-popup-content .safari-map-popup-note {
+    margin: 2px 16px 0;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #a5522a;
+}
+
+.safari-map .leaflet-popup-content .safari-map-popup-link {
+    display: inline-block;
+    margin: 10px 16px 0;
+    padding: 7px 12px;
+    border-radius: 2px;
+    background: #a5522a;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #fff !important;
+}
+
+.safari-map .leaflet-popup-content .safari-map-popup-link:hover {
+    background: #7f5136;
+}
+
+@media (max-width: 559px) {
+    .safari-map-compass {
+        width: 44px;
+    }
+
+    .safari-map-legend {
+        font-size: 11px;
+        padding: 7px 10px;
+    }
+}
+
+/* Mountain route maps (x-mountain-map, resources/js/mountain-map.js). */
+.mountain-pin span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 9999px;
+    border: 2px solid #fffaf2;
+    background: #2a1609;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 2px 6px rgb(20 17 15 / 0.45);
+}
+
+.mountain-pin--gate span {
+    border-radius: 4px;
+    background: #a5522a;
+}
+
+.mountain-pin--landmark span {
+    background: #6b625b;
+}
+
+.mountain-pin--summit span {
+    width: 30px;
+    height: 30px;
+    margin: -2px;
+    background: #b8432f;
+    font-size: 12px;
+}
+
+/* Gates, camps and high points on the overview map, labelled with their height. */
+.mountain-dot span {
+    display: block;
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    border: 2px solid #2a1609;
+    background: #fffaf2;
+    box-shadow: 0 1px 4px rgb(20 17 15 / 0.4);
+}
+
+.mountain-dot--gate span {
+    border-radius: 3px;
+    border-color: #fffaf2;
+    background: #a5522a;
+}
+
+.mountain-dot--landmark span {
+    border-color: #fffaf2;
+    background: #6b625b;
+}
+
+.safari-map .leaflet-tooltip.mountain-label {
+    padding: 4px 9px 5px;
+    text-align: center;
+}
+
+.mountain-label__name {
+    display: block;
+    font-family: var(--font-display);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.mountain-label__height {
+    display: block;
+    margin-top: 1px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #a5522a;
+    font-variant-numeric: tabular-nums;
+}
+
+/* The summit's label stays on top of the camp labels around the crater rim. */
+.safari-map .leaflet-tooltip.mountain-label--summit {
+    z-index: 10;
+}
+
+.safari-map .leaflet-tooltip.mountain-label--summit .mountain-label__name,
+.safari-map .leaflet-tooltip.mountain-label--summit .mountain-label__height {
+    color: #b8432f;
+}
+
+.mountain-map-legend__hint {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 0;
+    padding-top: 8px;
+    border-top: 1px solid #eadfd1;
+    max-width: 220px;
+    font-size: 11px;
+    line-height: 1.35;
+    color: #6b625b;
+}
+
+.mountain-map-legend__hint .mountain-dot {
+    flex-shrink: 0;
+}
+
+.mountain-map-legend {
+    max-height: 60%;
+    overflow-y: auto;
+}
+
+.mountain-map-legend__title {
+    margin: 0 0 4px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #a5522a;
+}
+
+.mountain-map-legend button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 2px 6px 2px 0;
+    border-radius: 2px;
+    text-align: left;
+    color: #2a1609;
+    cursor: pointer;
+}
+
+.mountain-map-legend button:hover,
+.mountain-map-legend button[aria-pressed="true"] {
+    font-weight: 700;
+    color: #a5522a;
+}
