@@ -22,6 +22,18 @@ fi
 [ -n "$PHP" ] || { echo "No PHP CLI with pdo_mysql found; set PHP_BIN" >&2; exit 1; }
 echo "Using PHP: $PHP ($("$PHP" -r 'echo PHP_VERSION;'))"
 
+# cPanel's deploy runner doesn't always load the account's PHP Selector extensions (seen: dom
+# missing, which breaks every artisan command). Load any missing one straight from the
+# extension dir. Values contain no spaces, so $PHP_OPTS is expanded unquoted on purpose.
+PHP_OPTS=""
+EXT_DIR="$("$PHP" -r 'echo ini_get("extension_dir");')"
+for ext in dom xmlreader xmlwriter simplexml mbstring intl fileinfo gd zip bcmath sodium curl tokenizer ctype; do
+    if ! "$PHP" -r "exit(extension_loaded('$ext') ? 0 : 1);" 2>/dev/null && [ -f "$EXT_DIR/$ext.so" ]; then
+        PHP_OPTS="$PHP_OPTS -d extension=$ext.so"
+    fi
+done
+[ -n "$PHP_OPTS" ] && echo "Loading extensions the runner left out:$PHP_OPTS"
+
 # Copy a directory tree, skipping excluded paths; uses rsync when present, tar otherwise.
 copy_tree() {
     local from="$1" to="$2"; shift 2
@@ -68,17 +80,17 @@ if [ ! -f .env ]; then
 fi
 
 if ! grep -q '^APP_KEY=base64:' .env; then
-    "$PHP" artisan key:generate --force
+    "$PHP" $PHP_OPTS artisan key:generate --force
 fi
 mkdir -p storage/framework/{cache/data,sessions,views} storage/logs bootstrap/cache
 chmod -R 775 storage bootstrap/cache
 
-"$PHP" artisan config:clear
-"$PHP" artisan migrate --force
-"$PHP" artisan cache:clear
-"$PHP" artisan db:seed --class=AdminUserSeeder --force
-"$PHP" artisan config:cache
-"$PHP" artisan route:cache
-"$PHP" artisan view:cache
+"$PHP" $PHP_OPTS artisan config:clear
+"$PHP" $PHP_OPTS artisan migrate --force
+"$PHP" $PHP_OPTS artisan cache:clear
+"$PHP" $PHP_OPTS artisan db:seed --class=AdminUserSeeder --force
+"$PHP" $PHP_OPTS artisan config:cache
+"$PHP" $PHP_OPTS artisan route:cache
+"$PHP" $PHP_OPTS artisan view:cache
 
 echo "Deploy complete: $(git -C "$SRC" log -1 --format='%h %s' 2>/dev/null || echo 'no git metadata')"
