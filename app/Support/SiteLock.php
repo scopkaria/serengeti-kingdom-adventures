@@ -11,7 +11,9 @@ use App\Models\Setting;
  */
 class SiteLock
 {
-    public const DEFAULT_MESSAGE = 'This website is temporarily unavailable. Please check back soon.';
+    public const DEFAULT_MESSAGE = 'This website is suspended until full payment is received. Please complete the payment to restore access.';
+
+    public const HEADING = 'Full Payment Required';
 
     public static function isLocked(): bool
     {

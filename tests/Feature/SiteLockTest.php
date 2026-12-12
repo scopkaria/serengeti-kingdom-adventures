@@ -26,6 +26,7 @@ class SiteLockTest extends TestCase
 
         $this->get(route('home'))
             ->assertStatus(503)
+            ->assertSee(SiteLock::HEADING)
             ->assertSee('Back online soon.')
             ->assertHeader('X-LiteSpeed-Cache-Control', 'no-cache');
     }
