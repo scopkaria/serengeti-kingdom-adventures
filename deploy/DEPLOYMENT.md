@@ -45,6 +45,15 @@ are not needed on the server.
      `serengeti-media.zip` (171 MB) → *Extract* it there, then delete the zip.
 9. Visit https://serengetikingdomadventures.com and log in at `/admin`.
 
+## Locking the site (super admin)
+
+Set `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` in `~/serengeti-app/.env`, then
+**Deploy HEAD Commit**: that account becomes the super admin (an existing account with
+that email is upgraded, its password left as it is). Only a super admin sees
+*Settings → Site Lock*. Locking shows a "temporarily unavailable" page, with your
+message, to every visitor and to every other admin account, on the site and in the
+admin. Super admins keep full access; sign in at `/admin/login` to unlock.
+
 ## Every later update
 
 Push to GitHub, then cPanel → Git™ Version Control → *Manage* → *Pull or Deploy* →

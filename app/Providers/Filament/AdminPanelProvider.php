@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Http\Middleware\LockSite;
 use App\Http\Middleware\RememberAdminSignIn;
 use Filament\Actions\Action;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
@@ -100,6 +101,8 @@ class AdminPanelProvider extends PanelProvider
                 DisableBladeIconComponents::class,
                 DispatchServingFilamentEvent::class,
             ])
+            // Also re-checked on the admin's Livewire requests, so a lock takes effect at once.
+            ->middleware([LockSite::class], isPersistent: true)
             ->authMiddleware([
                 Authenticate::class,
                 RememberAdminSignIn::class,

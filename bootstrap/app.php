@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\HandleRedirects;
+use App\Http\Middleware\LockSite;
 use App\Http\Middleware\PurgePageCache;
 use App\Http\Middleware\RedirectToLocalizedPath;
 use App\Http\Middleware\RememberAdminSignIn;
@@ -25,6 +26,9 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->append([PurgePageCache::class, SecurityHeaders::class]);
+
+        // The super admin's site lock (after the session starts, so it knows who is signed in).
+        $middleware->web(append: [LockSite::class]);
 
         // Read by JavaScript only: the admin-toolbar hint and the visitor's cookie choices.
         $middleware->encryptCookies(except: [

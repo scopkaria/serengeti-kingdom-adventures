@@ -13,6 +13,7 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class UserResource extends Resource
 {
@@ -36,6 +37,23 @@ class UserResource extends Resource
     public static function table(Table $table): Table
     {
         return UsersTable::configure($table);
+    }
+
+    /**
+     * Super admin accounts are invisible (so they cannot be edited, switched off or
+     * deleted) to everyone who is not a super admin themselves.
+     *
+     * @return Builder<User>
+     */
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+
+        if (auth()->user()?->is_super_admin !== true) {
+            $query->where('is_super_admin', false);
+        }
+
+        return $query;
     }
 
     public static function getRelations(): array

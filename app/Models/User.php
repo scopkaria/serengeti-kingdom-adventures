@@ -27,6 +27,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
      */
     protected $attributes = [
         'is_active' => true,
+        'is_super_admin' => false,
     ];
 
     /**
@@ -88,6 +89,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'last_login_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'is_super_admin' => 'boolean',
             'app_authentication_secret' => 'encrypted',
             'app_authentication_recovery_codes' => 'encrypted:array',
         ];
