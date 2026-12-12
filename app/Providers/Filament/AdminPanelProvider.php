@@ -2,10 +2,13 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\Auth\SuperAdminLogin;
 use App\Http\Middleware\LockSite;
 use App\Http\Middleware\RememberAdminSignIn;
 use Filament\Actions\Action;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
+use Filament\Auth\Pages\Login;
+use Filament\Facades\Filament;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
 use Filament\Http\Middleware\DisableBladeIconComponents;
@@ -23,6 +26,7 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\HtmlString;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 use LaraZeus\SpatieTranslatable\SpatieTranslatablePlugin;
@@ -36,13 +40,25 @@ class AdminPanelProvider extends PanelProvider
      */
     public const NAVIGATION_GROUPS = ['Bookings', 'Trips', 'Mountains', 'Website', 'Blog & People', 'Marketing', 'Media', 'SEO', 'Settings'];
 
+    /**
+     * The sign-in pages live outside /admin: admins use /login (named "login", where
+     * guests are sent), the super admin /scopz-login. They run with the panel's own
+     * middleware, so Filament's sign-in (and two-factor challenge) works as usual.
+     */
+    public function boot(): void
+    {
+        Route::middleware(Filament::getPanel('admin')->getMiddleware())->group(function (): void {
+            Route::get('login', Login::class)->name('login');
+            Route::get('scopz-login', SuperAdminLogin::class)->name('super-admin.login');
+        });
+    }
+
     public function panel(Panel $panel): Panel
     {
         return $panel
             ->default()
             ->id('admin')
             ->path('admin')
-            ->login()
             ->profile(isSimple: false)
             ->multiFactorAuthentication([
                 AppAuthentication::make()

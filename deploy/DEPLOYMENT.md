@@ -52,7 +52,8 @@ Set `SUPER_ADMIN_EMAIL` and `SUPER_ADMIN_PASSWORD` in `~/serengeti-app/.env`, th
 that email is upgraded, its password left as it is). Only a super admin sees
 *Settings → Site Lock*. Locking shows a "temporarily unavailable" page, with your
 message, to every visitor and to every other admin account, on the site and in the
-admin. Super admins keep full access; sign in at `/admin/login` to unlock.
+admin. Super admins keep full access; sign in at `/scopz-login` (super admins only) to unlock.
+Other admins sign in at `/login`, which is locked too while the site is locked.
 
 ## Every later update
 

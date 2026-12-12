@@ -53,7 +53,7 @@ class SiteLockSettings extends Page
         return $schema
             ->components([
                 Section::make('Lock the website')
-                    ->description('While locked, every visitor and every admin account except super admins sees only the message below, on the public site and in the admin. Super admins keep full access and can sign in at /admin/login to unlock.')
+                    ->description('While locked, every visitor and every admin account except super admins sees only the message below, on the public site and in the admin. Super admins keep full access and can sign in at /scopz-login to unlock.')
                     ->components([
                         Toggle::make('locked')->label('Site is locked'),
                         Textarea::make('message')

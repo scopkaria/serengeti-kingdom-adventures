@@ -19,7 +19,7 @@ return [
     */
     'unprefixed' => [
         'admin', 'livewire', 'filament', 'storage', 'build', 'css', 'js', 'fonts', 'vendor',
-        'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'inquiries', 'up', 'favicon.ico', 'admin-bar',
+        'sitemap.xml', 'sitemap.xsl', 'robots.txt', 'inquiries', 'up', 'favicon.ico', 'admin-bar', 'login', 'scopz-login',
     ],
 
 ];

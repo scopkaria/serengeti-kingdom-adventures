@@ -11,7 +11,7 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * While the super admin has locked the site, everyone else gets the "temporarily
  * unavailable" page, on the public site and in the admin alike. The admin sign-in stays
- * open so the super admin can get in and unlock it.
+ * open at /scopz-login so the super admin can get in and unlock it.
  */
 class LockSite
 {
@@ -44,10 +44,11 @@ class LockSite
     }
 
     /**
-     * The admin sign-in and sign-out (and the Livewire requests the sign-in form makes).
+     * The super admin sign-in, signing out, and Livewire's endpoint (the sign-in form's
+     * requests; the admin's own are checked again by the panel's persistent middleware).
      */
     protected function isSignInRequest(Request $request): bool
     {
-        return $request->routeIs('filament.admin.auth.*') || $request->is('livewire*');
+        return $request->routeIs('super-admin.login', 'filament.admin.auth.*') || $request->is('livewire*');
     }
 }

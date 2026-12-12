@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Pages\Auth\SuperAdminLogin;
 use App\Filament\Pages\ManageSettings;
 use App\Filament\Pages\SiteLockSettings;
 use App\Filament\Resources\Users\Pages\EditUser;
@@ -10,6 +11,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Support\SiteLock;
 use Database\Seeders\AdminUserSeeder;
+use Filament\Auth\Pages\Login;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Tests\TestCase;
@@ -78,7 +80,8 @@ class SiteLockTest extends TestCase
     {
         SiteLock::lock();
 
-        $this->get('/admin/login')->assertOk();
+        $this->get('/scopz-login')->assertOk();
+        $this->get('/login')->assertStatus(503);
 
         $this->actingAs(User::factory()->superAdmin()->create());
 
@@ -143,5 +146,42 @@ class SiteLockTest extends TestCase
         $existing->refresh();
         $this->assertTrue($existing->is_super_admin);
         $this->assertTrue($existing->is_active);
+    }
+
+    public function test_admins_sign_in_at_login_and_guests_are_sent_there(): void
+    {
+        $this->get('/admin')->assertRedirect('/login');
+        $this->get('/login')->assertOk();
+        $this->get('/admin/login')->assertNotFound();
+
+        $admin = User::factory()->create(['password' => 'secret-password']);
+
+        Livewire::test(Login::class)
+            ->fillForm(['email' => $admin->email, 'password' => 'secret-password'])
+            ->call('authenticate')
+            ->assertHasNoFormErrors();
+
+        $this->assertAuthenticatedAs($admin);
+    }
+
+    public function test_only_super_admins_can_sign_in_at_the_super_admin_login(): void
+    {
+        $admin = User::factory()->create(['password' => 'secret-password']);
+
+        Livewire::test(SuperAdminLogin::class)
+            ->fillForm(['email' => $admin->email, 'password' => 'secret-password'])
+            ->call('authenticate')
+            ->assertHasFormErrors(['email']);
+
+        $this->assertGuest();
+
+        $superAdmin = User::factory()->superAdmin()->create(['password' => 'secret-password']);
+
+        Livewire::test(SuperAdminLogin::class)
+            ->fillForm(['email' => $superAdmin->email, 'password' => 'secret-password'])
+            ->call('authenticate')
+            ->assertHasNoFormErrors();
+
+        $this->assertAuthenticatedAs($superAdmin);
     }
 }
